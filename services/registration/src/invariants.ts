@@ -59,10 +59,14 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
   // Objections: refunds never exceed what was paid for a batch, and each done refund has exactly one ledger line.
   const rf = cycleId ? `and q.cycle_id = $1` : "";
   const objectionMoney = await pool.query(
-    `select q.batch_id, q.amount_paise as paid,
-            coalesce((select sum(l.amount_paise) from ledger_entries l join payment_orders o on o.id = l.order_id
-                       where o.purpose = 'objection' and o.reference_id = q.batch_id::text and l.kind = 'objection_refund'), 0) as refunded
-       from objection_requests q where q.status = 'paid' ${rf}`,
+    // One grouped pass over the refunds, joined to the batches. (A per-batch subquery took 83 s at 24,000 batches.)
+    `select q.batch_id, q.amount_paise as paid, coalesce(r.refunded, 0) as refunded
+       from objection_requests q
+       left join (select o.reference_id, sum(l.amount_paise) as refunded
+                    from ledger_entries l join payment_orders o on o.id = l.order_id
+                   where o.purpose = 'objection' and l.kind = 'objection_refund'
+                   group by o.reference_id) r on r.reference_id = q.batch_id::text
+      where q.status = 'paid' ${rf}`,
     params,
   );
   const overRefunded = objectionMoney.rows.filter((r) => Number(r.refunded) > Number(r.paid));
