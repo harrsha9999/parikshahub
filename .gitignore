@@ -14,3 +14,4 @@ coverage/
 load/results/
 scenarios/out/
 *.tsbuildinfo
+infra/seaweedfs/s3.server.json

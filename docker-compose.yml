@@ -109,7 +109,7 @@ services:
       - -master.volumeSizeLimitMB=1024
     volumes:
       - seaweeddata:/data
-      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+      - ${S3_CONFIG_FILE:-./infra/seaweedfs/s3.json}:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9333/cluster/status"]
       interval: 10s
@@ -277,6 +277,32 @@ services:
     depends_on:
       evaluation: { condition: service_healthy }
 
+  # ---- Public entry point ----------------------------------------------------------------------------------------
+
+  # Caddy: routes /api/<service>/* to each service, serves the public QR check, and on a server obtains HTTPS
+  # certificates automatically (SITE_ADDRESS = the public host name). Locally: http://localhost:8080
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      OPERATOR_USER: ${OPERATOR_USER:-operator}
+      # bcrypt hash; the default is for the local password "local-operator-pw" ($$ is a literal $ in Compose)
+      OPERATOR_PASSWORD_HASH: ${OPERATOR_PASSWORD_HASH:-$$2a$$14$$tdnz3q0B.m9IFr450kAGdeBzHnpWxefR96A9yoOzL9u5IkoolTFWK}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    mem_limit: 128m
+    depends_on:
+      registration: { condition: service_started }
+      allocation: { condition: service_started }
+      evaluation: { condition: service_started }
+      simulators: { condition: service_started }
+
   # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
 
   # The full automated test suite, against the real data stores above.
@@ -316,3 +342,5 @@ volumes:
   rabbitdata:
   redisdata:
   seaweeddata:
+  caddydata:
+  caddyconfig:

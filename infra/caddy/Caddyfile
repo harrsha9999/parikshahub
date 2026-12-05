@@ -1,0 +1,64 @@
+# Caddy: the single public entry point. Locally it listens on http://localhost:8080; on the server SITE_ADDRESS is
+# the public host name and Caddy obtains and renews an HTTPS certificate for it automatically.
+#
+# Routes (the prefix is stripped before forwarding):
+#   /api/registration/*  -> registration     /api/allocation/*  -> allocation
+#   /api/evaluation/*    -> evaluation       /sim/*             -> simulators (fault switches)
+#   /verify/*, /admit-cards/public-key        -> allocation (public QR check: anyone may scan a card)
+#
+# Until per-role logins land, everything except the public QR check sits behind an operator password
+# (HTTP basic auth). OPERATOR_PASSWORD_HASH is a bcrypt hash (caddy hash-password); the default below is for the
+# local password "local-operator-pw" only.
+
+(operator_auth) {
+	basic_auth {
+		{$OPERATOR_USER:operator} {$OPERATOR_PASSWORD_HASH:$2a$14$tdnz3q0B.m9IFr450kAGdeBzHnpWxefR96A9yoOzL9u5IkoolTFWK}
+	}
+}
+
+{$SITE_ADDRESS::80} {
+	encode gzip
+
+	# Public: admit card QR verification.
+	handle /verify/* {
+		reverse_proxy allocation:3000
+	}
+	handle /admit-cards/public-key {
+		reverse_proxy allocation:3000
+	}
+	handle /health {
+		respond "ok" 200
+	}
+
+	handle_path /api/registration/* {
+		import operator_auth
+		reverse_proxy registration:3000
+	}
+	handle_path /api/allocation/* {
+		import operator_auth
+		reverse_proxy allocation:3000
+	}
+	handle_path /api/evaluation/* {
+		import operator_auth
+		reverse_proxy evaluation:3000
+	}
+	handle_path /sim/* {
+		import operator_auth
+		reverse_proxy simulators:4000
+	}
+
+	# The web app replaces this page when it lands.
+	handle {
+		header Content-Type "text/html; charset=utf-8"
+		respond <<HTML
+			<!doctype html><title>ParikshaHub</title>
+			<body style="font-family:system-ui;max-width:42rem;margin:3rem auto;line-height:1.5">
+			<h1>ParikshaHub</h1>
+			<p>Exam platform from application to final selection, built to stay correct under failure.</p>
+			<p>APIs (operator login required): <code>/api/registration</code>, <code>/api/allocation</code>,
+			<code>/api/evaluation</code>, simulators at <code>/sim</code>. Admit card QR checks: <code>/verify/&lt;token&gt;</code>.</p>
+			<p>Source and documentation: <a href="https://github.com/harrsha9999/parikshahub">github.com/harrsha9999/parikshahub</a></p>
+			</body>
+			HTML 200
+	}
+}
