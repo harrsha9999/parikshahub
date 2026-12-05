@@ -40,6 +40,7 @@ services:
     volumes:
       - rabbitdata:/var/lib/rabbitmq
     ports:
+      - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
@@ -79,6 +80,22 @@ services:
       retries: 20
     mem_limit: 256m
     restart: unless-stopped
+
+  # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
+
+  # The full automated test suite, against the real data stores above.
+  tests:
+    profiles: [tools]
+    build:
+      context: .
+      target: test
+    environment:
+      DATABASE_ADMIN_URL: postgres://admin:${POSTGRES_PASSWORD:-local-admin-pw}@postgres:5432/postgres
+      AMQP_URL: amqp://parikshahub:${RABBITMQ_PASSWORD:-local-rabbit-pw}@rabbitmq:5672
+      LOG_LEVEL: warn
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
 
 volumes:
   pgdata:

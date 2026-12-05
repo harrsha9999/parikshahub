@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/clock" }
+    { "path": "packages/clock" },
+    { "path": "packages/messaging" }
   ]
 }
