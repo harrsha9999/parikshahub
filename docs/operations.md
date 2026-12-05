@@ -30,9 +30,27 @@ Azure network security group allows 22, 80 and 443 only. Memory measured with ev
 ## 3. Load test of result lookups
 
 `docker compose run --rm load` steps the arrival rate up through Caddy against the read model of the demo cycle
-(20,000 candidates), 20 s per step:
+(20,000 candidates), 20 s per step. Each lookup is `GET /results/<cycle>/<candidate>?dob=<date>` for a random
+candidate. Run on the live server (2 vCPU) over HTTPS, with k6 on the same machine, 5 December 2026:
 
-LOAD_TEST_TABLE
+| Offered | Answered in 20 s | Dropped (no free virtual user) | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|---|
+| 100/s | 1,920 | 81 | 1.5 ms | 67 ms | 300 ms | 0% |
+| 250/s | 3,630 | 1,371 | 1.8 ms | 662 ms | 2.2 s | 0% |
+| 500/s | 4,677 | 5,323 | 5.4 ms | 1.3 s | 2.7 s | 0% |
+| 1,000/s | 8,618 | 10,777 | 482 ms | 5.0 s | 9.5 s | 0.02% |
+| 2,000/s | 865 | 28,932 | 8.1 s | 16.0 s | 16.6 s | 1.7% |
+
+**Where it struggles.** About 250 lookups/s is what this machine sustains: past that, answers stay correct (no errors
+up to 1,000/s) but queue up, p95 passes a second, and k6 drops arrivals it has no free user for. At 2,000/s
+requests time out. CPU sampled during the 500/s step: k6 79%, Caddy 29% (TLS), public-read 19%, Postgres 15%,
+Redis 4% (of 200%). The first thing to run out is the machine's CPU, shared by the load generator and TLS, not
+the read model: a lookup is one Redis or primary-key read, and the median stays under 6 ms until the CPU is gone.
+
+**What it means for result day** (~560/s average, 5,000+/s in the first minutes): terminate TLS on a load balancer
+or CDN, run public-read replicas across several machines (it is stateless; 20 replicas of this size at ~250/s each
+cover 5,000/s with headroom), keep Redis warm before the minute, and put a short CDN cache on the "not published
+yet" answer before the minute. The full report of a run is written to `load/results/summary.txt` and `.json`.
 
 ## 4. Admit card release day (9 lakh downloads in 48 hours)
 
@@ -56,8 +74,8 @@ LOAD_TEST_TABLE
   computed at the minute (visibility is a time comparison).
 - **What scales:** public-read replicas (stateless), Redis memory, Postgres read replicas for the read model;
   sms-sender and whatsapp-sender replicas (SMS stays at the vendor's 100/s whatever we add).
-- **What breaks first:** CPU on the public-read API and Caddy on a single 2-vCPU machine (see the load test); then
-  Postgres connections. With scoring, results, evaluation all stopped, lookups continue (scenario 12).
+- **What breaks first:** CPU: one 2-vCPU machine answers ~250 lookups/s over HTTPS (see the load test), with TLS in
+  Caddy the largest server-side cost; then Postgres connections if Redis is cold. With scoring, results, evaluation all stopped, lookups continue (scenario 12).
 - **Notifications:** 9 lakh in 30 minutes cannot go by SMS at 100/s, so ~1.7 lakh go by SMS and ~7.3 lakh by WhatsApp
   (by design, planned at queueing time); silent SMS drops fall back to WhatsApp once after the receipt timeout.
 - **Correctness of marks and money:** results are only scheduled through the gate; revisions are immutable and
