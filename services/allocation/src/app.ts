@@ -7,6 +7,8 @@ import { inTransaction, log, newCause, sendJob, withTrace, type Cause } from "@p
 import { QUEUES } from "./config.js";
 import { generateCandidates, generateCentres } from "./generate.js";
 import { checkInvariants } from "./invariants.js";
+import { cardPublicKeyPem, cardVerifyUrl, releaseCards, verifyCardToken } from "./cards.js";
+import type { Storage } from "@ph/storage";
 
 type Traced = Request & { cause: Cause };
 const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
@@ -17,7 +19,14 @@ class NotFound extends Error {}
  * Allocation API. Runs are not computed in the request: the API records a run and sends a job; the allocator worker
  * does the work. The caller polls the run's status.
  */
-export function createApp(pool: Pool) {
+const initials = (name: string | null) =>
+  (name ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => `${w[0]!.toUpperCase()}.`)
+    .join(" ");
+
+export function createApp(pool: Pool, cardsStorage: Storage) {
   const app = express();
   app.use(express.json());
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -110,6 +119,122 @@ export function createApp(pool: Pool) {
     );
     if (!rows[0]) throw new NotFound("no seat for this candidate in the active allocation");
     res.json(rows[0]);
+  });
+
+  // ---- admit cards ----
+  app.post("/cycles/:cycleId/admit-cards/release", async (req, res) => {
+    const result = await inTransaction(pool, (tx) => releaseCards(tx, req.params.cycleId as string, causeOf(req), systemClock));
+    res.status(202).json(result);
+  });
+
+  app.get("/cycles/:cycleId/admit-cards/progress", async (req, res) => {
+    const { rows } = await pool.query(
+      `select priority, status, count(*)::int as cards, max(generated_at) as last_generated_at
+         from admit_cards where cycle_id = $1 group by priority, status order by priority, status`,
+      [req.params.cycleId],
+    );
+    res.json(rows);
+  });
+
+  /** "Where is my admit card?" Status, queue position while it waits, and the version history. */
+  app.get("/candidates/:candidateId/admit-card", async (req, res) => {
+    const { rows } = await pool.query(
+      `select id, version, status, priority, centre_id, shift, seat_no, photo_version, issued_at, generated_at,
+              superseded_at, superseded_reason, seq, cycle_id
+         from admit_cards where candidate_id = $1 order by version`,
+      [req.params.candidateId],
+    );
+    const current = rows.find((r) => r.status !== "superseded");
+    if (!current) throw new NotFound("no admit card has been issued for this candidate yet");
+    let queue: { position: number; waiting: number } | null = null;
+    if (current.status === "queued") {
+      const q = await pool.query<{ ahead: number; waiting: number }>(
+        `select count(*) filter (where seq < $3)::int as ahead, count(*)::int as waiting
+           from admit_cards where cycle_id = $1 and priority = $2 and status = 'queued'`,
+        [current.cycle_id, current.priority, current.seq],
+      );
+      queue = { position: q.rows[0]!.ahead + 1, waiting: q.rows[0]!.waiting };
+    }
+    res.json({
+      cardId: current.id,
+      version: current.version,
+      status: current.status,
+      queue,
+      seat: { centreId: current.centre_id, shift: current.shift, seatNo: current.seat_no },
+      generatedAt: current.generated_at,
+      download: current.status === "generated" ? `/candidates/${req.params.candidateId}/admit-card.pdf` : null,
+      // The link printed in the card's QR code (not secret: it is on the paper card).
+      verifyUrl: cardVerifyUrl(current.id, current.version),
+      history: rows
+        .filter((r) => r.status === "superseded")
+        .map((r) => ({
+          version: r.version,
+          supersededAt: r.superseded_at,
+          reason: r.superseded_reason,
+          verifyUrl: cardVerifyUrl(r.id, r.version),
+        })),
+    });
+  });
+
+  app.get("/candidates/:candidateId/admit-card.pdf", async (req, res) => {
+    const { rows } = await pool.query(
+      `select object_key, version, status from admit_cards where candidate_id = $1 and status in ('queued', 'generated')`,
+      [req.params.candidateId],
+    );
+    const card = rows[0];
+    if (!card) throw new NotFound("no current admit card");
+    if (card.status !== "generated") {
+      res.status(409).json({ error: "the admit card is still being generated", status: card.status });
+      return;
+    }
+    const pdf = await cardsStorage.get(card.object_key);
+    res.setHeader("content-type", "application/pdf");
+    res.setHeader("content-disposition", `inline; filename="admit-card-v${card.version}.pdf"`);
+    res.send(pdf);
+  });
+
+  /**
+   * Public QR check (invariant 8 and 10): the signature proves we issued it; the live status says whether this
+   * version is still the valid one. Only masked details are shown, because anyone can scan a card.
+   */
+  app.get("/verify/:token", async (req, res) => {
+    const claim = verifyCardToken(req.params.token);
+    if (!claim) {
+      res.status(400).json({ valid: false, reason: "this QR code was not issued by the board (signature check failed)" });
+      return;
+    }
+    const { rows } = await pool.query(
+      `select k.version, k.status, k.superseded_at, k.superseded_reason, k.shift, c.name as centre_name,
+              c.district_code, p.full_name, p.application_no
+         from admit_cards k
+         join centres c on c.id = k.centre_id
+         left join candidates p on p.id = k.candidate_id
+        where k.id = $1 and k.version = $2`,
+      [claim.cardId, claim.version],
+    );
+    const card = rows[0];
+    if (!card) {
+      res.status(404).json({ valid: false, reason: "no such card" });
+      return;
+    }
+    const valid = card.status === "generated";
+    res.json({
+      valid,
+      status: card.status,
+      reason: valid
+        ? "this is the current admit card"
+        : card.status === "superseded"
+          ? `replaced on ${new Date(card.superseded_at).toISOString()}: ${card.superseded_reason}`
+          : "not yet issued",
+      version: card.version,
+      candidate: { initials: initials(card.full_name), applicationNoEnding: String(card.application_no ?? "").slice(-4) },
+      centre: `${card.centre_name} (${card.district_code})`,
+      shift: card.shift,
+    });
+  });
+
+  app.get("/admit-cards/public-key", (_req, res) => {
+    res.type("text/plain").send(cardPublicKeyPem);
   });
 
   app.get("/internal/invariants", async (req, res) => {

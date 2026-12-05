@@ -1,6 +1,8 @@
 import { systemClock } from "@ph/clock";
 import { causedBy, createPool, log, runConsumer, type ConsumerOptions } from "@ph/messaging";
-import { config, QUEUES } from "./config.js";
+import { createStorage, storageFromEnv } from "@ph/storage";
+import { generateCard } from "./cards.js";
+import { BUCKETS, config, QUEUES } from "./config.js";
 import { handleRegistrationEvent, REGISTRATION_EVENTS } from "./events.js";
 import { executeRun } from "./runs.js";
 
@@ -8,12 +10,26 @@ import { executeRun } from "./runs.js";
  * Allocation's workers. WORKER picks which one this container runs, so each kind scales on its own:
  *   WORKER=events     keeps the candidate copy in step with registration's events
  *   WORKER=allocator  executes allocation runs, one at a time (a run is one long transaction)
+ *   WORKER=cards-bulk    generates admit cards from the bulk release, a batch at a time
+ *   WORKER=cards-urgent  generates single urgent cards (photo change, reissue); never behind the bulk queue
  *
  * Crash-only: if the broker connection drops, the process exits and Docker restarts it. Correctness comes from the
  * inbox (redelivery is safe), not from clever reconnection code.
  */
 const kind = process.env.WORKER;
 const pool = createPool(config.databaseUrl, 10);
+const storage = {
+  cards: createStorage(storageFromEnv(BUCKETS.cards)),
+  photos: createStorage(storageFromEnv(BUCKETS.photos)),
+};
+if (kind?.startsWith("cards")) await storage.cards.ensureBucket();
+
+/** A batch is one transaction: killed halfway, none of its cards are marked; redelivered, made cards are skipped. */
+async function generateBatch(cardIds: string[], tx: Parameters<typeof generateCard>[0]) {
+  let generated = 0;
+  for (const id of cardIds) if ((await generateCard(tx, id, storage, systemClock)) === "generated") generated++;
+  log.info({ cards: cardIds.length, generated, skipped: cardIds.length - generated }, "card batch done");
+}
 
 const workers: Record<string, ConsumerOptions> = {
   events: {
@@ -30,6 +46,16 @@ const workers: Record<string, ConsumerOptions> = {
       await tx.query(`update allocation_runs set status = 'running' where id = $1 and status = 'queued'`, [runId]);
       await executeRun(tx, runId, causedBy(message), systemClock);
     },
+  },
+  "cards-bulk": {
+    queue: QUEUES.cardsBulk,
+    prefetch: 1,
+    handler: async (message, tx) => generateBatch((message.data as { cardIds: string[] }).cardIds, tx),
+  },
+  "cards-urgent": {
+    queue: QUEUES.cardsUrgent,
+    prefetch: 5,
+    handler: async (message, tx) => generateBatch([(message.data as { cardId: string }).cardId], tx),
   },
 };
 

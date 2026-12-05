@@ -8,13 +8,15 @@ import { Conflict, NotFound } from "./cycles.js";
 import { isValidGatewaySignature } from "./gateway-client.js";
 import { checkInvariants } from "./invariants.js";
 import { applyGatewayVerdict, startPayment } from "./payments.js";
+import { updatePhoto } from "./photos.js";
+import type { Storage } from "@ph/storage";
 
 type Traced = Request & { cause: Cause; rawBody?: Buffer };
 
 /** The trace this request runs under (set by the middleware below), for any route's request type. */
 const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 
-export function createApp(pool: Pool) {
+export function createApp(pool: Pool, photos: Storage) {
   const app = express();
 
   // Keep the exact request bytes: the gateway's signature is computed over them, not over re-serialised JSON.
@@ -93,6 +95,13 @@ export function createApp(pool: Pool) {
       [req.params.id],
     );
     res.json({ ...rows[0], orders: orders.rows });
+  });
+
+  /** Upload or replace the photo (raw JPEG or PNG bytes in the body). Owner-only once auth lands. */
+  app.post("/applicants/:id/photo", express.raw({ type: ["image/jpeg", "image/png"], limit: "400kb" }), async (req, res) => {
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const result = await updatePhoto(pool, photos, req.params.id as string, body, causeOf(req));
+    res.status(201).json(result);
   });
 
   // ---- payments ----

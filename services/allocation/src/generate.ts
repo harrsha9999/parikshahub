@@ -27,6 +27,14 @@ export function stableUuid(...parts: Array<string | number>): string {
 
 export const districtCode = (n: number) => `D${String(n).padStart(2, "0")}`;
 
+// Synthetic names for demo data: common given names and surnames, combined at random. No real people.
+const GIVEN = ["Aarav", "Ananya", "Arjun", "Divya", "Farhan", "Gayatri", "Harish", "Ishita", "Kiran", "Lakshmi",
+  "Manoj", "Nandini", "Pranav", "Priya", "Rahul", "Sana", "Suresh", "Tanvi", "Vikram", "Yamini"];
+const FAMILY = ["Reddy", "Sharma", "Naidu", "Iyer", "Khan", "Rao", "Patel", "Das", "Menon", "Gupta", "Varma",
+  "Chowdary", "Pillai", "Singh", "Joshi", "Nair", "Kumar", "Bhat", "Shetty", "Mishra"];
+const syntheticName = (rnd: () => number) =>
+  `${GIVEN[Math.floor(rnd() * GIVEN.length)]} ${FAMILY[Math.floor(rnd() * FAMILY.length)]}`;
+
 export interface CentreSpec {
   centres: number;
   districts: number;
@@ -43,7 +51,7 @@ export async function generateCentres(tx: PoolClient, cycleId: string, seed: num
     const capacity = spec.minSeats + Math.floor(rnd() * (spec.maxSeats - spec.minSeats + 1));
     const scribe = Math.max(2, Math.round(capacity * 0.01));
     const ground = Math.max(4, Math.round(capacity * 0.08));
-    rows.push([`${cycleId}-C${String(i).padStart(3, "0")}`, district, `Centre ${i} (${district})`, capacity, ground, scribe]);
+    rows.push([`${cycleId}-C${String(i).padStart(3, "0")}`, district, `Exam Centre ${i}`, capacity, ground, scribe]);
   }
   await tx.query(
     `insert into centres (id, cycle_id, district_code, name, capacity, ground_floor_seats, scribe_seats)
@@ -93,7 +101,9 @@ export async function generateCandidates(tx: PoolClient, cycleId: string, seed: 
     const ground: boolean[] = [];
     const scribe: boolean[] = [];
     const applied: string[] = [];
+    const names: string[] = [];
     for (let i = from; i < Math.min(count, from + BATCH); i++) {
+      names.push(syntheticName(rnd));
       const chosen = new Set<number>();
       while (chosen.size < 3) chosen.add(pick());
       const need = rnd();
@@ -107,10 +117,11 @@ export async function generateCandidates(tx: PoolClient, cycleId: string, seed: 
     }
     await tx.query(
       `insert into candidates (id, cycle_id, application_no, district_prefs, needs_ground_floor, needs_scribe,
-                               applied_at, eligible, source_version)
-       select id, $1, no, p::jsonb, g, s, a::timestamptz, true, 1
-         from unnest($2::uuid[], $3::text[], $4::text[], $5::bool[], $6::bool[], $7::text[]) as t(id, no, p, g, s, a)`,
-      [cycleId, ids, nos, prefs, ground, scribe, applied],
+                               applied_at, eligible, source_version, full_name)
+       select id, $1, no, p::jsonb, g, s, a::timestamptz, true, 1, n
+         from unnest($2::uuid[], $3::text[], $4::text[], $5::bool[], $6::bool[], $7::text[], $8::text[])
+              as t(id, no, p, g, s, a, n)`,
+      [cycleId, ids, nos, prefs, ground, scribe, applied, names],
     );
   }
   return { candidates: count };

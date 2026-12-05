@@ -60,6 +60,7 @@ export async function registerApplicant(pool: Pool, cycleId: string, input: Appl
         data: {
           applicantId: id,
           applicationNo,
+          fullName: input.fullName,
           dateOfBirth: input.dateOfBirth,
           districtPrefs: input.districtPrefs,
           needsGroundFloor: input.needsGroundFloor,

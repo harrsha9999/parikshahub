@@ -69,7 +69,44 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
     params,
   );
 
+  const cycleFilter = cycleId ? `and k.cycle_id = $1` : "";
+  const duplicateCards = await pool.query(
+    `select k.candidate_id, count(*) as current_cards from admit_cards k
+      where k.status in ('queued', 'generated') ${cycleFilter}
+      group by k.candidate_id having count(*) > 1 limit 50`,
+    params,
+  );
+  // Gaps: in a cycle whose cards were released, every seated candidate of the active run has a current card.
+  const missingCards = await pool.query(
+    `select r.cycle_id, count(*) as seated_without_card
+       from allocation_runs r
+       join seat_assignments a on a.run_id = r.id
+      where r.active ${runFilter}
+        and exists (select 1 from admit_cards x where x.cycle_id = r.cycle_id)
+        and not exists (select 1 from admit_cards k where k.candidate_id = a.candidate_id and k.status in ('queued', 'generated'))
+      group by r.cycle_id`,
+    params,
+  );
+  const stalePhoto = await pool.query(
+    `select k.candidate_id, k.version, k.photo_version as card_photo, p.photo_version as latest_photo
+       from admit_cards k join candidates p on p.id = k.candidate_id
+      where k.status = 'generated' and k.photo_version < p.photo_version ${cycleFilter}
+      limit 50`,
+    params,
+  );
+  const cardViolations = [...duplicateCards.rows, ...missingCards.rows, ...stalePhoto.rows];
+
   return [
+    {
+      invariant: 8,
+      name: "One valid admit card per seated candidate, built from the latest photo; replaced cards are invalid",
+      ok: cardViolations.length === 0,
+      detail:
+        cardViolations.length === 0
+          ? "ok"
+          : `${duplicateCards.rowCount} with two current cards; ${missingCards.rowCount} cycle(s) with seated candidates lacking a card; ${stalePhoto.rowCount} card(s) with an old photo`,
+      violations: cardViolations,
+    },
     {
       invariant: 2,
       name: "No centre and shift is allocated more candidates than it has seats",

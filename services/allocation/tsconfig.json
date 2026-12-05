@@ -4,7 +4,11 @@
     "rootDir": "src",
     "outDir": "dist"
   },
-  "references": [{ "path": "../../packages/clock" }, { "path": "../../packages/messaging" }],
+  "references": [
+    { "path": "../../packages/clock" },
+    { "path": "../../packages/messaging" },
+    { "path": "../../packages/storage" }
+  ],
   "include": ["src"],
   "exclude": ["src/**/*.test.ts"]
 }

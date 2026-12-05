@@ -53,6 +53,9 @@ export const applicants = pgTable(
     appliedAt: timestamp("applied_at", { withTimezone: true }).notNull(),
     /** Change counter; copied into events as aggregateVersion so consumers can drop stale ones. */
     version: integer("version").notNull().default(1),
+    /** 0 = no photo. Each upload gets a new number and a new object, so old cards can be told apart. */
+    photoVersion: integer("photo_version").notNull().default(0),
+    photoKey: text("photo_key"),
   },
   (t) => [index("applicants_cycle_idx").on(t.cycleId)],
 );

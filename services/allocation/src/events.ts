@@ -1,6 +1,8 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { PermanentError, type Envelope } from "@ph/messaging";
+import { systemClock } from "@ph/clock";
+import { causedBy, PermanentError, type Envelope } from "@ph/messaging";
+import { reissueCard } from "./cards.js";
 
 /**
  * Keeps allocation's copy of candidates in step with registration, using only registration's events.
@@ -13,6 +15,8 @@ import { PermanentError, type Envelope } from "@ph/messaging";
 const registeredV1 = z.object({
   applicantId: z.uuid(),
   applicationNo: z.string(),
+  // Added later without a version bump: optional, so events written before it was added still parse.
+  fullName: z.string().optional(),
   districtPrefs: z.array(z.string()).length(3),
   needsGroundFloor: z.boolean(),
   needsScribe: z.boolean(),
@@ -24,7 +28,13 @@ const feeSettledV1 = z.object({
   how: z.enum(["paid", "waived"]),
 });
 
-export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled"] as const;
+const photoUpdatedV1 = z.object({
+  applicantId: z.uuid(),
+  photoVersion: z.int().positive(),
+  photoKey: z.string(),
+});
+
+export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated"] as const;
 
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
@@ -34,10 +44,11 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
       const d = parsed.data;
       await tx.query(
         `insert into candidates (id, cycle_id, application_no, district_prefs, needs_ground_floor, needs_scribe,
-                                 applied_at, source_version)
-         values ($1, $2, $3, $4, $5, $6, $7, $8)
+                                 applied_at, source_version, full_name)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          on conflict (id) do update set
            application_no = excluded.application_no,
+           full_name = excluded.full_name,
            district_prefs = excluded.district_prefs,
            needs_ground_floor = excluded.needs_ground_floor,
            needs_scribe = excluded.needs_scribe,
@@ -53,8 +64,33 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
           d.needsScribe,
           d.appliedAt,
           message.aggregateVersion,
+          d.fullName ?? null,
         ],
       );
+      return;
+    }
+    case "applicant.photo_updated": {
+      const parsed = photoUpdatedV1.safeParse(message.data);
+      if (!parsed.success) throw new PermanentError(`applicant.photo_updated v${message.version}: ${parsed.error.message}`);
+      const d = parsed.data;
+      // Only a newer photo counts; a late, older photo event changes nothing.
+      const updated = await tx.query(
+        `insert into candidates (id, cycle_id, photo_version, photo_key, source_version) values ($1, $2, $3, $4, $5)
+         on conflict (id) do update set
+           photo_version = excluded.photo_version,
+           photo_key = excluded.photo_key,
+           source_version = greatest(candidates.source_version, excluded.source_version)
+         where excluded.photo_version > candidates.photo_version`,
+        [d.applicantId, message.cycleId, d.photoVersion, d.photoKey, message.aggregateVersion],
+      );
+      if (updated.rowCount === 0) return;
+      // A card built from an older photo is replaced by an urgent new version (last year: "thousands of admit
+      // cards carried an old photo").
+      const stale = await tx.query(
+        `select 1 from admit_cards where candidate_id = $1 and status in ('queued', 'generated') and photo_version < $2`,
+        [d.applicantId, d.photoVersion],
+      );
+      if (stale.rowCount) await reissueCard(tx, d.applicantId, `photo updated to version ${d.photoVersion}`, null, causedBy(message), systemClock);
       return;
     }
     case "applicant.fee_settled": {

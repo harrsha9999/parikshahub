@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigserial,
   boolean,
   check,
   foreignKey,
@@ -91,6 +92,10 @@ export const candidates = pgTable(
     eligible: boolean("eligible").notNull().default(false),
     /** Highest aggregate version seen from registration; older events are ignored. */
     sourceVersion: integer("source_version").notNull().default(0),
+    fullName: text("full_name"),
+    /** 0 = no photo yet. Every admit card records the photo version it was built from. */
+    photoVersion: integer("photo_version").notNull().default(0),
+    photoKey: text("photo_key"),
   },
   (t) => [index("candidates_cycle_idx").on(t.cycleId, t.eligible)],
 );
@@ -116,6 +121,42 @@ export const allocationRuns = pgTable(
     active: boolean("active").notNull().default(false),
   },
   (t) => [uniqueIndex("allocation_runs_one_active").on(t.cycleId).where(sql`${t.active}`)],
+);
+
+/**
+ * Admit cards: one row per card version. A new version (photo changed, centre cancelled) supersedes the old one,
+ * which stays as history and shows as invalid wherever it is checked, including its QR code (invariant 8).
+ * The database allows only one current (queued or generated) card per candidate.
+ */
+export const admitCards = pgTable(
+  "admit_cards",
+  {
+    /** Issue order: bulk cards are generated, and queue positions counted, in this order. */
+    seq: bigserial("seq", { mode: "number" }).notNull().unique(),
+    id: uuid("id").primaryKey(),
+    cycleId: text("cycle_id").notNull(),
+    candidateId: uuid("candidate_id").notNull(),
+    version: integer("version").notNull(),
+    runId: uuid("run_id").notNull(),
+    centreId: text("centre_id").notNull(),
+    shift: smallint("shift").notNull(),
+    seatNo: integer("seat_no").notNull(),
+    photoVersion: integer("photo_version").notNull(),
+    status: text("status", { enum: ["queued", "generated", "superseded"] }).notNull(),
+    priority: text("priority", { enum: ["bulk", "urgent"] }).notNull(),
+    objectKey: text("object_key").notNull(),
+    pdfSha256: text("pdf_sha256"),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    supersededReason: text("superseded_reason"),
+  },
+  (t) => [
+    uniqueIndex("admit_cards_candidate_version").on(t.candidateId, t.version),
+    uniqueIndex("admit_cards_one_current").on(t.candidateId).where(sql`${t.status} in ('queued', 'generated')`),
+    index("admit_cards_queue_idx").on(t.cycleId, t.priority, t.status, t.seq),
+    check("admit_cards_generated_has_pdf", sql`${t.status} <> 'generated' or ${t.pdfSha256} is not null`),
+  ],
 );
 
 export const seatAssignments = pgTable(
