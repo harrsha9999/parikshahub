@@ -5,6 +5,7 @@ import { decodeSheet } from "@ph/contracts";
 import { inTransaction, log, publishEvent, sendJob, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { QUEUES } from "./config.js";
+import { requireRenormalisation } from "./normalisation.js";
 import { queueScoring } from "./scoring.js";
 
 export class HttpError extends Error {
@@ -249,5 +250,7 @@ export async function settleSheet(tx: PoolClient, sheetId: string, readBy: "mach
   }
   await tx.query(`update sheets set status = 'read', read_by = $2 where id = $1`, [sheetId, readBy]);
   await queueScoring(tx, s.cycle_id, sheetId, cause, clock);
+  // A sheet counted after normalisation changes its shift's statistics: the revision must be normalised again.
+  await requireRenormalisation(tx, s.cycle_id, clock);
   return "read";
 }

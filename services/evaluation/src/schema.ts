@@ -208,6 +208,65 @@ export const reviewTasks = pgTable(
   (t) => [index("review_tasks_open_idx").on(t.cycleId, t.status, t.createdAt)],
 );
 
+/**
+ * A key revision's journey: re-scoring, then normalisation. The coordinator worker moves it forward and records why
+ * it is waiting (e.g. sheets still in human review). A sheet settling after normalisation sends it back to
+ * rescoring, which produces a new normalisation version; versions are never edited.
+ */
+export const revisionProcesses = pgTable(
+  "revision_processes",
+  {
+    cycleId: text("cycle_id").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    status: text("status", { enum: ["rescoring", "blocked", "normalised", "superseded"] }).notNull(),
+    blockedReason: text("blocked_reason"),
+    normVersion: integer("norm_version"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.cycleId, t.keyVersion] })],
+);
+
+/**
+ * One normalisation: which key version's scores it used, every shift's mean and population SD, the overall mean and
+ * SD (all exact decimals, as text), and a fingerprint of its input. Normalisation is data, not code.
+ */
+export const normalisationVersions = pgTable(
+  "normalisation_versions",
+  {
+    cycleId: text("cycle_id").notNull(),
+    version: integer("version").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    method: text("method").notNull(),
+    reason: text("reason").notNull(),
+    candidates: integer("candidates").notNull(),
+    /** { "1": { n, mean, sd }, "2": ..., "3": ..., overall: { n, mean, sd } } as exact decimal strings. */
+    stats: text("stats").notNull(),
+    inputHash: text("input_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.cycleId, t.version] })],
+);
+
+/** Normalised marks in hundredths (8712 = 87.12), each tracing to its score (sheet + key version) and version. */
+export const normalisedMarks = pgTable(
+  "normalised_marks",
+  {
+    cycleId: text("cycle_id").notNull(),
+    normVersion: integer("norm_version").notNull(),
+    candidateId: uuid("candidate_id").notNull(),
+    sheetId: uuid("sheet_id").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    shift: smallint("shift").notNull(),
+    rawQuarters: integer("raw_quarters").notNull(),
+    wrong: smallint("wrong").notNull(),
+    normalisedCenti: integer("normalised_centi").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.cycleId, t.normVersion, t.candidateId] }),
+    index("normalised_marks_candidate_idx").on(t.candidateId),
+  ],
+);
+
 /** A running count kept per cycle so progress screens do not count 9 lakh rows. */
 export const cycleCounters = pgTable("cycle_counters", {
   cycleId: text("cycle_id").primaryKey(),

@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Clock } from "@ph/clock";
 import { inTransaction, log, type Cause } from "@ph/messaging";
 import { config } from "./config.js";
+import { requireRenormalisation } from "./normalisation.js";
 import { queueScoreAll, queueScoring } from "./scoring.js";
 import { HttpError, settleSheet } from "./sheets.js";
 
@@ -48,6 +49,11 @@ export async function publishKeySet(pool: Pool, cycleId: string, input: z.infer<
         [cycleId, version, shift, accepted.map((_, i) => i + 1), accepted, accepted.map((_, i) => dropped.has(i + 1))],
       );
     }
+    // Start this revision's journey (re-scoring, then normalisation), followed by the coordinator.
+    await tx.query(
+      `insert into revision_processes (cycle_id, key_version, status, updated_at) values ($1, $2, 'rescoring', $3)`,
+      [cycleId, version, clock.now()],
+    );
     const queued = await queueScoreAll(tx, cycleId, version, cause, clock);
     log.info({ cycleId, version, kind: input.kind, ...queued }, "answer key published; scoring queued");
     return { version, ...queued };
@@ -115,6 +121,7 @@ export async function recordAttendance(pool: Pool, cycleId: string, input: z.inf
         sheetsChanged++;
       }
     }
+    if (sheetsChanged > 0) await requireRenormalisation(tx, cycleId, clock);
     return { applied, ignoredOlder, sheetsChanged };
   });
 }

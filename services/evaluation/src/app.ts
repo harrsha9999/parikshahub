@@ -5,6 +5,7 @@ import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { inTransaction, log, newCause, withTrace, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
+import { explainChange } from "./explain.js";
 import { checkInvariants } from "./invariants.js";
 import {
   attendanceSchema,
@@ -123,6 +124,30 @@ export function createApp(pool: Pool, storage: Storage) {
     );
     if (!rows[0]) throw new HttpError(404, "no marks for this candidate yet");
     res.json(rows);
+  });
+
+  /** Why marks changed between two key versions (defaults: the latest two). */
+  app.get("/candidates/:candidateId/marks/changes", async (req, res) => {
+    const from = req.query.from ? Number(req.query.from) : undefined;
+    const to = req.query.to ? Number(req.query.to) : undefined;
+    res.json(await explainChange(pool, req.params.candidateId as string, from, to));
+  });
+
+  /** Each key revision's journey (rescoring, blocked with reason, normalised) and the normalisation versions. */
+  app.get("/cycles/:cycleId/revisions", async (req, res) => {
+    const processes = await pool.query(
+      `select key_version, status, blocked_reason, norm_version, updated_at from revision_processes where cycle_id = $1 order by key_version`,
+      [req.params.cycleId],
+    );
+    const versions = await pool.query(
+      `select version, key_version, method, reason, candidates, stats, input_hash, created_at
+         from normalisation_versions where cycle_id = $1 order by version`,
+      [req.params.cycleId],
+    );
+    res.json({
+      revisions: processes.rows,
+      normalisations: versions.rows.map((v) => ({ ...v, stats: JSON.parse(v.stats) })),
+    });
   });
 
   /** Quarantined sheets: the people who must act on them see this list (and the alert events). */

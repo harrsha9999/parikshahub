@@ -8,6 +8,13 @@
       "when": 1796458785242,
       "tag": "0000_mixed_millenium_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796462118343,
+      "tag": "0001_daily_nova",
+      "breakpoints": true
     }
   ]
 }

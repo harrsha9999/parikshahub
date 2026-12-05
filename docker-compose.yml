@@ -282,6 +282,17 @@ services:
     depends_on:
       evaluation: { condition: service_healthy }
 
+  # Worker: follows each key revision through re-scoring to normalisation (a process manager, polling every 2 s).
+  evaluation-coordinator:
+    <<: *node
+    command: ["node", "services/evaluation/dist/worker.js"]
+    environment:
+      <<: *evaluation-env
+      SERVICE_NAME: evaluation-coordinator
+      WORKER: coordinator
+    depends_on:
+      evaluation: { condition: service_healthy }
+
   # ---- Public entry point ----------------------------------------------------------------------------------------
 
   # Caddy: routes /api/<service>/* to each service, serves the public QR check, and on a server obtains HTTPS

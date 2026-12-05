@@ -2,6 +2,7 @@ import { systemClock } from "@ph/clock";
 import { causedBy, createPool, log, runConsumer, type ConsumerOptions } from "@ph/messaging";
 import { createStorage, storageFromEnv } from "@ph/storage";
 import { BUCKETS, config, QUEUES } from "./config.js";
+import { coordinateOnce } from "./normalisation.js";
 import { scoreSheets } from "./scoring.js";
 import { ingestSheet } from "./sheets.js";
 
@@ -34,6 +35,19 @@ const workers: Record<string, ConsumerOptions> = {
     },
   },
 };
+
+// The coordinator is a loop, not a queue consumer: it follows each key revision through re-scoring to normalisation.
+if (kind === "coordinator") {
+  let running = true;
+  process.on("SIGTERM", () => (running = false));
+  log.info("revision coordinator started");
+  while (running) {
+    await coordinateOnce(pool, systemClock).catch((err) => log.warn({ err }, "coordinator pass failed"));
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  await pool.end();
+  process.exit(0);
+}
 
 const options = kind ? workers[kind] : undefined;
 if (!options) {

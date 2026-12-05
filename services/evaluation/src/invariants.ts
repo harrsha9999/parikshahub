@@ -55,6 +55,20 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
       limit 50`,
     params,
   );
+  // Normalised marks trace to a score (sheet + key version) and to their normalisation version.
+  const nf = cycleId ? `and m.cycle_id = $1` : "";
+  const untraceableNorm = await pool.query(
+    `select m.candidate_id, m.norm_version from normalised_marks m
+      where (not exists (select 1 from scores x where x.sheet_id = m.sheet_id and x.key_version = m.key_version
+                                                  and x.raw_quarters = m.raw_quarters)
+         or not exists (select 1 from normalisation_versions v where v.cycle_id = m.cycle_id and v.version = m.norm_version
+                                                                and v.key_version = m.key_version)) ${nf}
+      limit 50`,
+    params,
+  );
+  untraceable.rows.push(...untraceableNorm.rows);
+  untraceable.rowCount = (untraceable.rowCount ?? 0) + (untraceableNorm.rowCount ?? 0);
+
   const backlog = await pool.query<{ received: string; review: string; quarantined: string }>(
     `select count(*) filter (where status = 'received') as received,
             count(*) filter (where status = 'needs_review') as review,
@@ -84,7 +98,7 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
     },
     {
       invariant: 5,
-      name: "Every mark traces to its sheet image and the answer key version that produced it",
+      name: "Every mark traces to its sheet image, the answer key version and the normalisation version that produced it",
       ok: untraceable.rowCount === 0,
       detail: untraceable.rowCount === 0 ? "ok" : `${untraceable.rowCount} score(s) cannot be traced`,
       violations: untraceable.rows,
