@@ -314,6 +314,75 @@ services:
     depends_on:
       evaluation: { condition: service_healthy }
 
+  # ---- Results service: merit, selections, numbered revisions, the publication gate and minute ------------------
+
+  results:
+    <<: *node
+    command: ["node", "services/results/dist/main.js"]
+    environment: &results-env
+      PORT: "3000"
+      SERVICE_NAME: results
+      DATABASE_URL: postgres://results:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/results
+      AMQP_URL: *amqp-url
+      EVALUATION_URL: http://evaluation:3000
+    ports:
+      - "127.0.0.1:3004:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # Worker: dates of birth, cycle clocks, and building the merit list when marks are normalised.
+  results-events:
+    <<: *node
+    command: ["node", "services/results/dist/worker.js"]
+    environment:
+      <<: *results-env
+      SERVICE_NAME: results-events
+      WORKER: events
+    depends_on:
+      results: { condition: service_healthy }
+
+  # Worker: at each revision's minute, marks it published and announces it (departments, notifications).
+  results-publisher:
+    <<: *node
+    command: ["node", "services/results/dist/worker.js"]
+    environment:
+      <<: *results-env
+      SERVICE_NAME: results-publisher
+      WORKER: publisher
+    depends_on:
+      results: { condition: service_healthy }
+
+  # ---- public-read: the read model behind result lookups (own database + Redis; survives the rest going down) --
+
+  public-read:
+    <<: *node
+    command: ["node", "services/public-read/dist/main.js"]
+    environment: &public-read-env
+      PORT: "3000"
+      SERVICE_NAME: public-read
+      DATABASE_URL: postgres://public_read:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/public_read
+      AMQP_URL: *amqp-url
+      REDIS_URL: redis://redis:6379
+      RESULTS_URL: http://results:3000
+    ports:
+      - "127.0.0.1:3005:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  # Worker: loads each results revision into the read model before its minute.
+  public-read-projector:
+    <<: *node
+    command: ["node", "services/public-read/dist/worker.js"]
+    environment:
+      <<: *public-read-env
+      SERVICE_NAME: public-read-projector
+    depends_on:
+      public-read: { condition: service_healthy }
+
   # ---- Public entry point ----------------------------------------------------------------------------------------
 
   # Caddy: routes /api/<service>/* to each service, serves the public QR check, and on a server obtains HTTPS
@@ -355,6 +424,8 @@ services:
       REGISTRATION_URL: http://registration:3000
       ALLOCATION_URL: http://allocation:3000
       EVALUATION_URL: http://evaluation:3000
+      RESULTS_URL: http://results:3000
+      PUBLIC_READ_URL: http://public-read:3000
       SIMULATORS_URL: http://simulators:4000
       DOCKER_SOCKET: /var/run/docker.sock
     # Lets scenario tests kill and restart a worker container (scenario 4). Test-only: this service never runs

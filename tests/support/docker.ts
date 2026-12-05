@@ -53,6 +53,12 @@ export async function startContainer(name: string): Promise<void> {
   if (res.status !== 204 && res.status !== 304) throw new Error(`start ${name}: ${res.status} ${JSON.stringify(res.body)}`);
 }
 
+/** Polite stop (SIGTERM, then SIGKILL after the timeout), like `docker stop`. */
+export async function stopContainer(name: string): Promise<void> {
+  const res = await call("POST", `/containers/${name}/stop?t=5`);
+  if (res.status !== 204 && res.status !== 304) throw new Error(`stop ${name}: ${res.status} ${JSON.stringify(res.body)}`);
+}
+
 export async function isRunning(name: string): Promise<boolean> {
   const res = await call("GET", `/containers/${name}/json`);
   return Boolean(res.body?.State?.Running);

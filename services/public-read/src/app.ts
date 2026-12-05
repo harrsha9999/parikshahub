@@ -1,0 +1,143 @@
+import { randomUUID } from "node:crypto";
+import express, { type NextFunction, type Request, type Response } from "express";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { log, withTrace } from "@ph/messaging";
+import { rebuildCycle } from "./projection.js";
+
+/** The small part of a Redis client this service uses; null when Redis is unavailable (lookups still work). */
+export interface Cache {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+}
+
+interface Visible {
+  revision: number | null;
+  /** The next minute at which a different revision becomes visible: cached knowledge must not outlive it. */
+  nextChangeAt: number | null;
+  expiresAt: number;
+}
+
+export function createApp(pool: Pool, cache: Cache | null) {
+  const app = express();
+  app.use(express.json());
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const traceId = (req.header("x-trace-id") ?? randomUUID()).slice(0, 64);
+    res.setHeader("x-trace-id", traceId);
+    withTrace({ traceId }, () => next());
+  });
+
+  app.get("/health", async (_req, res) => {
+    await pool.query("select 1");
+    res.json({ ok: true, service: "public-read", cache: cache ? "redis" : "none" });
+  });
+
+  // Per cycle: which revision is visible now. Kept in memory for at most a second, and never past the next
+  // publication minute, so at 10:00:00 nobody is served a "not published yet" remembered from 09:59:59.
+  const visibleCache = new Map<string, Visible>();
+  async function visibleRevision(cycleId: string): Promise<Visible & { now: number }> {
+    const clock = await pool.query<{ offset_ms: string }>(`select offset_ms from cycle_clocks where cycle_id = $1`, [cycleId]);
+    const now = Date.now() + Number(clock.rows[0]?.offset_ms ?? 0);
+    const hit = visibleCache.get(cycleId);
+    if (hit && now < hit.expiresAt && (hit.nextChangeAt === null || now < hit.nextChangeAt)) return { ...hit, now };
+    const { rows } = await pool.query<{ visible: number | null; next_at: Date | null }>(
+      `select (select max(revision) from result_revisions where cycle_id = $1 and status = 'ready' and publish_at <= to_timestamp($2 / 1000.0)) as visible,
+              (select min(publish_at) from result_revisions where cycle_id = $1 and publish_at > to_timestamp($2 / 1000.0)) as next_at`,
+      [cycleId, now],
+    );
+    const v: Visible = {
+      revision: rows[0]?.visible ?? null,
+      nextChangeAt: rows[0]?.next_at ? new Date(rows[0].next_at).getTime() : null,
+      expiresAt: now + 1000,
+    };
+    visibleCache.set(cycleId, v);
+    return { ...v, now };
+  }
+
+  /**
+   * Result lookup: application id plus date of birth (the date proves it is you). A wrong date of birth gets the
+   * same answer as an unknown candidate, so nobody can find out who sat the exam (invariant 10).
+   */
+  app.get("/results/:cycleId/:candidateId", async (req, res) => {
+    const cycleId = req.params.cycleId as string;
+    const candidateId = req.params.candidateId as string;
+    const dob = typeof req.query.dob === "string" ? req.query.dob : "";
+    if (!/^[0-9a-f-]{36}$/i.test(candidateId)) {
+      res.status(400).json({ error: "invalid candidate id" });
+      return;
+    }
+    const v = await visibleRevision(cycleId);
+    if (v.revision === null) {
+      const secondsLeft = v.nextChangeAt ? Math.max(0, Math.floor((v.nextChangeAt - v.now) / 1000)) : 30;
+      // Browsers and proxies may keep this answer only until the minute, never past it.
+      res.setHeader("cache-control", `public, max-age=${Math.min(secondsLeft, 30)}`);
+      res.status(404).json({ status: "not_published", publishAt: v.nextChangeAt ? new Date(v.nextChangeAt).toISOString() : null });
+      return;
+    }
+
+    const key = `result:${cycleId}:${v.revision}:${candidateId}`;
+    let body = cache ? await cache.get(key).catch(() => null) : null;
+    if (!body) {
+      const row = await pool.query(
+        `select rank, application_no, date_of_birth::text as dob, normalised_centi, raw_quarters, wrong, shift, department_code
+           from result_rows where cycle_id = $1 and revision = $2 and candidate_id = $3`,
+        [cycleId, v.revision, candidateId],
+      );
+      const r = row.rows[0];
+      const history = await pool.query(
+        `select c.revision, v.reason, v.publish_at, c.before, c.after
+           from result_changes c join result_revisions v on v.cycle_id = c.cycle_id and v.revision = c.revision
+          where c.cycle_id = $1 and c.candidate_id = $2 and c.revision <= $3 order by c.revision`,
+        [cycleId, candidateId, v.revision],
+      );
+      body = JSON.stringify({
+        found: Boolean(r),
+        dob: r?.dob ?? null,
+        result: r
+          ? {
+              cycleId,
+              revision: v.revision,
+              applicationNo: r.application_no,
+              rank: r.rank,
+              normalisedMarks: r.normalised_centi / 100,
+              rawMarks: r.raw_quarters / 4,
+              wrongAnswers: r.wrong,
+              shift: r.shift,
+              selectedFor: r.department_code,
+              changes: history.rows.map((h) => ({ revision: h.revision, reason: h.reason, publishedAt: h.publish_at, before: h.before, after: h.after })),
+            }
+          : null,
+      });
+      if (cache) await cache.set(key, body, 3600).catch(() => undefined);
+    }
+    const parsed = JSON.parse(body) as { found: boolean; dob: string | null; result: unknown };
+    // Rows from registered candidates carry a date of birth that must match. (Scale-test rows without one do not.)
+    if (!parsed.found || (parsed.dob !== null && parsed.dob !== dob)) {
+      res.status(404).json({ status: "no_result", message: "no result for these details" });
+      return;
+    }
+    res.setHeader("cache-control", "private, max-age=60");
+    res.json(parsed.result);
+  });
+
+  app.get("/results/:cycleId", async (req, res) => {
+    const v = await visibleRevision(req.params.cycleId as string);
+    const info = v.revision === null ? null : await pool.query(`select revision, publish_at, reason, rows from result_revisions where cycle_id = $1 and revision = $2`, [req.params.cycleId, v.revision]);
+    res.json({ visibleRevision: v.revision, revision: info?.rows[0] ?? null, nextPublicationAt: v.nextChangeAt ? new Date(v.nextChangeAt).toISOString() : null });
+  });
+
+  /** Wipe and rebuild a cycle's results from results' history (operator). */
+  app.post("/internal/rebuild/:cycleId", async (req, res) => {
+    visibleCache.delete(req.params.cycleId as string);
+    res.json(await rebuildCycle(pool, req.params.cycleId as string));
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof z.ZodError) res.status(400).json({ error: "invalid request", issues: err.issues });
+    else {
+      log.error({ err }, "request failed");
+      res.status(500).json({ error: "internal error" });
+    }
+  });
+  return app;
+}

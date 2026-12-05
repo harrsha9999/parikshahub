@@ -24,6 +24,12 @@
     },
     {
       "path": "services/evaluation"
+    },
+    {
+      "path": "services/results"
+    },
+    {
+      "path": "services/public-read"
     }
   ]
 }

@@ -29,6 +29,10 @@
 	handle /health {
 		respond "ok" 200
 	}
+	# Public: result lookups (application id + date of birth), served by the read model.
+	handle /results/* {
+		reverse_proxy public-read:3000
+	}
 
 	handle_path /api/registration/* {
 		import operator_auth
@@ -41,6 +45,10 @@
 	handle_path /api/evaluation/* {
 		import operator_auth
 		reverse_proxy evaluation:3000
+	}
+	handle_path /api/results/* {
+		import operator_auth
+		reverse_proxy results:3000
 	}
 	handle_path /sim/* {
 		import operator_auth
