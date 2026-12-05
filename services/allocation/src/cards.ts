@@ -184,6 +184,7 @@ export async function renderCardPdf(c: CardContent): Promise<Buffer> {
   doc.font("Helvetica").fontSize(8).fillColor("#555555");
   doc.text("Invigilator's signature: ____________________", L, 780);
   doc.text("Candidate's signature (at the centre): ____________________", L + 260, 780);
+  doc.text(`Issued by the ${c.boardName} through ${config.platformName}.`, L, 800, { width: W, align: "center" });
   doc.end();
   return done;
 }

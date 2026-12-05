@@ -26,12 +26,15 @@ export async function getJson<T>(url: string): Promise<T | null> {
 
 /** The board name and the exams with a published schedule. */
 export function useExams() {
-  const [state, setState] = useState<{ board: string; exams: Exam[] } | null>(null);
+  const [state, setState] = useState<{ platform: string; board: string; exams: Exam[] } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    void getJson<{ board: string; exams: Exam[] }>("/public/exams").then((d) => (d ? setState(d) : setFailed(true)));
+    void getJson<{ platform: string; board: string; exams: Exam[] }>("/public/exams").then((d) => (d ? setState(d) : setFailed(true)));
   }, []);
-  return { board: state?.board ?? "", exams: state?.exams ?? null, failed };
+  useEffect(() => {
+    if (state) document.title = `${state.platform} · ${state.board}`;
+  }, [state]);
+  return { platform: state?.platform ?? "ParikshaHub", board: state?.board ?? "", exams: state?.exams ?? null, failed };
 }
 
 /** Everything published about one exam: answer keys, admit card release, result revisions. */

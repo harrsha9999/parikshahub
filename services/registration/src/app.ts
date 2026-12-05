@@ -89,7 +89,7 @@ export function createApp(pool: Pool, photos: Storage) {
       `select id, name, fee_paise as "feePaise", created_at as "openedAt", schedule
          from cycles where schedule is not null order by created_at desc`,
     );
-    res.json({ board: config.boardName, exams: rows });
+    res.json({ platform: config.platformName, board: config.boardName, exams: rows });
   });
 
   app.get("/cycles/:cycleId", async (req, res) => {

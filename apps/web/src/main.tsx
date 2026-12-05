@@ -30,7 +30,7 @@ function currentPath() {
 
 function App() {
   const [path, setPath] = useState(currentPath());
-  const { board, exams, failed } = useExams();
+  const { platform, board, exams, failed } = useExams();
   const [examId, setExamId] = useState<string | null>(localStorage.getItem("ph-exam"));
   useEffect(() => {
     const onHash = () => setPath(currentPath());
@@ -53,8 +53,8 @@ function App() {
           <a className="brand" href="#/">
             <span className="brand-mark">PH</span>
             <span>
-              <span className="brand-name">{board || "ParikshaHub"}</span>
-              <span className="brand-sub">Recruitment examinations</span>
+              <span className="brand-name">{platform}</span>
+              <span className="brand-sub">{board ? `${board} · ` : ""}Recruitment examinations</span>
             </span>
           </a>
           {exams && exams.length > 0 && (
@@ -93,7 +93,7 @@ function App() {
         {PAGES[path]!.render({ exam })}
       </main>
       <footer className="footer">
-        {board || "ParikshaHub"} · Candidates never need to log in: use your candidate id and date of birth. ·
+        {platform}{board ? ` for the ${board}` : ""} · Candidates never need to log in: use your candidate id and date of birth. ·
         Admit cards can be checked by anyone through their QR code.
       </footer>
     </div>

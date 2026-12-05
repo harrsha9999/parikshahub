@@ -2,6 +2,8 @@
 export const config = {
   /** Printed on the public site and admit cards. */
   boardName: process.env.BOARD_NAME ?? "Saptagiri State Recruitment Board",
+  /** The platform's own name, shown first on the public site. */
+  platformName: process.env.PLATFORM_NAME ?? "ParikshaHub",
   port: Number(process.env.PORT ?? 3000),
   databaseUrl:
     process.env.DATABASE_URL ?? "postgres://registration:local-service-pw@127.0.0.1:55432/registration",

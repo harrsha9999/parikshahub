@@ -2,6 +2,7 @@
 export const config = {
   /** Printed on admit cards. */
   boardName: process.env.BOARD_NAME ?? "Saptagiri State Recruitment Board",
+  platformName: process.env.PLATFORM_NAME ?? "ParikshaHub",
   port: Number(process.env.PORT ?? 3000),
   databaseUrl: process.env.DATABASE_URL ?? "postgres://allocation:local-service-pw@127.0.0.1:55432/allocation",
   amqpUrl: process.env.AMQP_URL ?? "amqp://parikshahub:local-rabbit-pw@127.0.0.1:5672",
