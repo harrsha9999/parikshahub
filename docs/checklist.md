@@ -81,3 +81,33 @@ See the table in [solution.md](solution.md#6-scenario-status): all 18 have autom
 | Operations document | docs/operations.md |
 | Live deployment with demo data and role logins | https://20-219-78-87.sslip.io |
 | Walkthrough video (3 min) | recorded by the candidate |
+
+## Final run (5 December 2026)
+
+One command, against the running stack on a laptop (Docker, 4 CPUs / 5 GB), seed 42:
+
+```bash
+docker compose run --rm scenario all --seed 42
+```
+
+| | Result |
+|---|---|
+| Scenarios 1-18 | **18 / 18 passed** in one run, 745 s |
+| Invariants 1-10 (13 checks, every service, every cycle in the database) | **all hold** |
+| Unit, property-based and messaging tests (`npx vitest run packages services`) | **20 / 20 passed** |
+| Live deployment, same checks over HTTPS | invariant report all ok; lookups correct; wrong date of birth answers "no result"; staff APIs refuse missing or wrong-role logins |
+
+Per scenario (seconds): 1: 4 · 2: 11 · 3: 151 · 4: 69 · 5: 44 · 6: 46 · 7: 10 · 8: 11 · 9: 102 · 10: 25 · 11: 15 ·
+12: 29 · 13: 55 · 14: 62 · 15: 2 · 16: 15 · 17: 3 · 18: 38.
+
+**What running everything back to back found, and the fixes** (each in its own commit):
+
+| Found | Cause | Fix |
+|---|---|---|
+| Rerunning a 50,000-candidate allocation took 4.5 min to compare | fresh rows had no planner statistics: nested loop, 50,000 x 50,000 | `ANALYZE` after bulk writes (allocation, merit, revisions, normalisation): 0.19 s |
+| Publishing 20,000 results took 7 min on the live server | the same, in the merit ranking | the same |
+| A consumer crash-looped during a burst | ~390 pooled connections against Postgres' default limit of 100 | `max_connections=500`, `DB_POOL_MAX` override; budget in operations.md |
+| Publishing a revised key for 50,000 sheets took 80 s | paging one cycle's sheets walked every cycle's | index `(cycle_id, status, id)`: 13 ms per page |
+| A department's new-cycle message was dropped | the department simulator numbered messages per department, not per department and cycle | keyed by cycle, as the sequences are |
+| Bulk uploads crawled | SeaweedFS stalled near its 512 MB memory cap | 1 GB |
+| Test-only: scenario 14 needed scenario 12's revision; files interfered; vendor counts included other cycles | test set-up | runner includes prerequisites; files run one at a time; vendors count exactly one campaign's references |
