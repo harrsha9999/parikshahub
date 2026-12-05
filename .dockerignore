@@ -1,0 +1,12 @@
+# Files Docker must not copy into the image: local builds, secrets, git history and our private notes.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.notes
+.env
+.env.*
+!.env.example
+**/.DS_Store
+load/results
+scenarios/out
