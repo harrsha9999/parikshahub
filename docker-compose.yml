@@ -1,0 +1,87 @@
+# ParikshaHub: the whole platform on one machine.
+#   docker compose up --build        start everything
+#   docker compose ps                 see what is running and healthy
+#   docker compose down               stop everything (data is kept in volumes)
+#   docker compose down -v            stop everything and delete all data
+#
+# Passwords below are local development defaults. On the live server they come from .env (see .env.example).
+
+name: parikshahub
+
+services:
+  # ---- Data stores ------------------------------------------------------------------------------------------
+
+  # Main database. One Postgres server, six separate databases (one per service), created by infra/postgres/init.sh.
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-admin-pw}
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-local-service-pw}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./infra/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "admin", "-d", "postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Message broker: carries events between services and holds the job queues for workers.
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: parikshahub
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-local-rabbit-pw}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # In-memory store: result cache, SMS rate limiter, cached clock offsets. Never the only copy of anything.
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 128m
+    restart: unless-stopped
+
+  # S3-compatible object storage for sheet images, photos and admit card PDFs (files never go in the database).
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    # -ip.bind=0.0.0.0: listen on every address (by default it binds only the container's network address).
+    # -s3.config: the only key pair allowed to read or write files. Local default; the live server mounts its own.
+    command: ["server", "-dir=/data", "-ip.bind=0.0.0.0", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-volume.max=8"]
+    volumes:
+      - seaweeddata:/data
+      - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9333/cluster/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  rabbitdata:
+  redisdata:
+  seaweeddata:
