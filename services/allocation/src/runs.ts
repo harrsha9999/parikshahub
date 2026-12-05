@@ -50,6 +50,10 @@ export async function executeRun(tx: PoolClient, runId: string, cause: Cause, cl
   }
 
   await writeAssignments(tx, runId, result.assignments);
+  // Refresh planner statistics: without them Postgres assumes this brand-new run has ~1 row and joins two runs
+  // (amendments below, comparisons, card release) by nested loop: 50,000 x 50,000 comparisons instead of a hash join.
+  // ANALYZE samples a fixed ~30,000 rows and counts this transaction's own rows, so it costs well under a second.
+  await tx.query(`analyze seat_assignments`);
   const writtenMs = Date.now() - started - loadedMs - allocatedMs;
 
   // The first successful run of a cycle becomes the official allocation; a run started by an amendment replaces
