@@ -15,6 +15,7 @@ interface Visible {
   revision: number | null;
   /** The next minute at which a different revision becomes visible: cached knowledge must not outlive it. */
   nextChangeAt: number | null;
+  offsetMs: number;
   expiresAt: number;
 }
 
@@ -36,10 +37,15 @@ export function createApp(pool: Pool, cache: Cache | null) {
   // publication minute, so at 10:00:00 nobody is served a "not published yet" remembered from 09:59:59.
   const visibleCache = new Map<string, Visible>();
   async function visibleRevision(cycleId: string): Promise<Visible & { now: number }> {
-    const clock = await pool.query<{ offset_ms: string }>(`select offset_ms from cycle_clocks where cycle_id = $1`, [cycleId]);
-    const now = Date.now() + Number(clock.rows[0]?.offset_ms ?? 0);
+    // The clock offset is cached with the answer (for at most a second), so a lookup costs no database query here.
     const hit = visibleCache.get(cycleId);
-    if (hit && now < hit.expiresAt && (hit.nextChangeAt === null || now < hit.nextChangeAt)) return { ...hit, now };
+    if (hit) {
+      const now = Date.now() + hit.offsetMs;
+      if (now < hit.expiresAt && (hit.nextChangeAt === null || now < hit.nextChangeAt)) return { ...hit, now };
+    }
+    const clock = await pool.query<{ offset_ms: string }>(`select offset_ms from cycle_clocks where cycle_id = $1`, [cycleId]);
+    const offsetMs = Number(clock.rows[0]?.offset_ms ?? 0);
+    const now = Date.now() + offsetMs;
     const { rows } = await pool.query<{ visible: number | null; next_at: Date | null }>(
       `select (select max(revision) from result_revisions where cycle_id = $1 and status = 'ready' and publish_at <= to_timestamp($2 / 1000.0)) as visible,
               (select min(publish_at) from result_revisions where cycle_id = $1 and publish_at > to_timestamp($2 / 1000.0)) as next_at`,
@@ -49,6 +55,7 @@ export function createApp(pool: Pool, cache: Cache | null) {
       revision: rows[0]?.visible ?? null,
       nextChangeAt: rows[0]?.next_at ? new Date(rows[0].next_at).getTime() : null,
       expiresAt: now + 1000,
+      offsetMs,
     };
     visibleCache.set(cycleId, v);
     return { ...v, now };

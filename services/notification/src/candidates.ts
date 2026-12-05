@@ -87,7 +87,11 @@ async function waitForSmsSlot(redis: RedisClientType) {
  */
 export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Channel, notificationIds: string[]) {
   let sent = 0;
-  for (const id of notificationIds) {
+  // Up to 20 at once per worker: one at a time gave a few dozen messages a second, and result day needs ~400/s on
+  // WhatsApp. Safe: each message is claimed in the database before it is sent (never twice on a channel), and SMS
+  // still waits for a slot in the shared 95/s counter.
+  const queue = [...notificationIds];
+  const one = async (id: string) => {
     const claim = await pool.query<{ phone: string; text: string }>(
       `with c as (
          insert into deliveries (notification_id, channel, status, attempted_at)
@@ -97,7 +101,7 @@ export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Cha
       [id, channel],
     );
     const target = claim.rows[0];
-    if (!target) continue; // already claimed on this channel (or already delivered elsewhere)
+    if (!target) return; // already claimed on this channel (or already delivered elsewhere)
     if (channel === "sms") await waitForSmsSlot(redis);
     const url = channel === "sms" ? `${config.smsUrl}/send` : `${config.whatsappUrl}/send`;
     try {
@@ -123,7 +127,12 @@ export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Cha
       // Timeout or network error: unknown whether it was sent. Leave it "sending"; never retry this channel.
       await pool.query(`update deliveries set last_error = $3 where notification_id = $1 and channel = $2`, [id, channel, (err as Error).message]);
     }
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(20, queue.length) }, async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) await one(id);
+    }),
+  );
   return sent;
 }
 
