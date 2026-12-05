@@ -1,0 +1,11 @@
+{
+  "name": "@ph/simulators",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "dependencies": {
+    "@ph/messaging": "0.0.0",
+    "express": "5.3.0"
+  }
+}

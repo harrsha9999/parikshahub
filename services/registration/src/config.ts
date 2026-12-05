@@ -1,0 +1,14 @@
+/** Settings, read once from environment variables. Defaults suit `docker compose up` on a laptop. */
+export const config = {
+  port: Number(process.env.PORT ?? 3000),
+  databaseUrl:
+    process.env.DATABASE_URL ?? "postgres://registration:local-service-pw@127.0.0.1:55432/registration",
+  amqpUrl: process.env.AMQP_URL ?? "amqp://parikshahub:local-rabbit-pw@127.0.0.1:5672",
+  gatewayUrl: process.env.GATEWAY_URL ?? "http://127.0.0.1:4000/gateway",
+  gatewaySecret: process.env.GATEWAY_SECRET ?? "local-gateway-secret",
+  /** How long we wait for the gateway before giving up on a call (the order stays open; nothing is lost). */
+  gatewayTimeoutMs: Number(process.env.GATEWAY_TIMEOUT_MS ?? 3_000),
+  /** An open order with no verdict for this long is checked with the gateway's status query. */
+  reconcileAfterMs: Number(process.env.RECONCILE_AFTER_MS ?? 60_000),
+  reconcileIntervalMs: Number(process.env.RECONCILE_INTERVAL_MS ?? 5_000),
+};

@@ -17,7 +17,23 @@ export function createPool(connectionString: string, max = 10): pg.Pool {
  */
 export async function runMessagingMigrations(pool: pg.Pool): Promise<void> {
   const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
-  await migrate(drizzle(pool), { migrationsFolder, migrationsTable: "__messaging_migrations" });
+  await runMigrations(pool, migrationsFolder, "__messaging_migrations");
+}
+
+/**
+ * Apply a folder of Drizzle migrations, safely when several copies of a service start at the same moment:
+ * a Postgres advisory lock (a named lock held by one connection at a time) lets one copy migrate while the others
+ * wait, then find nothing left to do.
+ */
+export async function runMigrations(pool: pg.Pool, migrationsFolder: string, migrationsTable: string): Promise<void> {
+  const lock = await pool.connect();
+  try {
+    await lock.query("select pg_advisory_lock(hashtext($1))", [migrationsTable]);
+    await migrate(drizzle(pool), { migrationsFolder, migrationsTable });
+  } finally {
+    await lock.query("select pg_advisory_unlock(hashtext($1))", [migrationsTable]).catch(() => undefined);
+    lock.release();
+  }
 }
 
 /** Run `fn` in a transaction: commit if it returns, roll back if it throws. */

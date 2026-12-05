@@ -1,0 +1,95 @@
+import { randomUUID } from "node:crypto";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { inTransaction, publishEvent, type Cause } from "@ph/messaging";
+import { clockFor } from "./cycles.js";
+
+export const applicationSchema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  dateOfBirth: z.iso.date(),
+  phone: z.string().regex(/^[6-9]\d{9}$/, "a 10-digit Indian mobile number"),
+  districtPrefs: z
+    .array(z.string().regex(/^D\d{2}$/, "district code like D07"))
+    .length(3)
+    .refine((d) => new Set(d).size === 3, "three different districts"),
+  needsGroundFloor: z.boolean().default(false),
+  needsScribe: z.boolean().default(false),
+  feeWaiver: z.boolean().default(false),
+});
+export type Application = z.infer<typeof applicationSchema>;
+
+/**
+ * Accept an application. The application time comes from the cycle's clock (allocation breaks ties by it).
+ * A fee-waiver applicant is settled at once, with a zero-rupee ledger line so the ledger accounts for everyone.
+ */
+export async function registerApplicant(pool: Pool, cycleId: string, input: Application, cause: Cause) {
+  return inTransaction(pool, async (tx) => {
+    const clock = await clockFor(tx, cycleId);
+    const now = clock.now();
+    const id = randomUUID();
+    const applicationNo = `PH-${id.slice(0, 8).toUpperCase()}`;
+    const feeStatus = input.feeWaiver ? "waived" : "pending";
+
+    await tx.query(
+      `insert into applicants (id, cycle_id, application_no, full_name, date_of_birth, phone, district_prefs,
+                               needs_ground_floor, needs_scribe, fee_waiver, fee_status, applied_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [
+        id,
+        cycleId,
+        applicationNo,
+        input.fullName,
+        input.dateOfBirth,
+        input.phone,
+        JSON.stringify(input.districtPrefs),
+        input.needsGroundFloor,
+        input.needsScribe,
+        input.feeWaiver,
+        feeStatus,
+        now,
+      ],
+    );
+
+    await publishEvent(
+      tx,
+      {
+        type: "applicant.registered",
+        cycleId,
+        aggregateId: id,
+        aggregateVersion: 1,
+        data: {
+          applicantId: id,
+          applicationNo,
+          dateOfBirth: input.dateOfBirth,
+          districtPrefs: input.districtPrefs,
+          needsGroundFloor: input.needsGroundFloor,
+          needsScribe: input.needsScribe,
+          appliedAt: now.toISOString(),
+        },
+      },
+      cause,
+      clock,
+    );
+
+    if (input.feeWaiver) {
+      await tx.query(
+        `insert into ledger_entries (applicant_id, kind, amount_paise, created_at) values ($1, 'fee_waiver', 0, $2)`,
+        [id, now],
+      );
+      await publishEvent(
+        tx,
+        {
+          type: "applicant.fee_settled",
+          cycleId,
+          aggregateId: id,
+          aggregateVersion: 1,
+          data: { applicantId: id, how: "waived", orderId: null, amountPaise: 0 },
+        },
+        cause,
+        clock,
+      );
+    }
+
+    return { applicantId: id, applicationNo, feeStatus, appliedAt: now.toISOString() };
+  });
+}

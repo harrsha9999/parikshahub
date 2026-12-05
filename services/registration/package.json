@@ -1,0 +1,18 @@
+{
+  "name": "@ph/registration",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@ph/clock": "0.0.0",
+    "@ph/messaging": "0.0.0",
+    "drizzle-orm": "0.45.4",
+    "express": "5.3.0",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  }
+}

@@ -2,6 +2,8 @@
   "files": [],
   "references": [
     { "path": "packages/clock" },
-    { "path": "packages/messaging" }
+    { "path": "packages/messaging" },
+    { "path": "simulators" },
+    { "path": "services/registration" }
   ]
 }

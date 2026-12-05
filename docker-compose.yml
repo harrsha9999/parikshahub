@@ -8,6 +8,25 @@
 
 name: parikshahub
 
+# Settings shared by every Node process: one image (see Dockerfile), started with a different command each time.
+x-node: &node
+  image: parikshahub/app:local
+  build:
+    context: .
+    target: runtime
+  restart: unless-stopped
+  init: true
+  mem_limit: 192m
+
+x-node-health: &node-health
+  # The image has no curl, so the health check is a one-line Node script calling the process's /health route.
+  test: ["CMD", "node", "-e", "fetch('http://localhost:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+x-amqp-url: &amqp-url amqp://parikshahub:${RABBITMQ_PASSWORD:-local-rabbit-pw}@rabbitmq:5672
+
 services:
   # ---- Data stores ------------------------------------------------------------------------------------------
 
@@ -81,6 +100,51 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  # ---- Simulators: every outside party, with fault switches ------------------------------------------------------
+
+  simulators:
+    <<: *node
+    command: ["node", "simulators/dist/main.js"]
+    environment:
+      PORT: "4000"
+      SERVICE_NAME: simulators
+      GATEWAY_CALLBACK_URL: http://registration:3000/payments/gateway-callback
+      GATEWAY_SECRET: ${GATEWAY_SECRET:-local-gateway-secret}
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck: *node-health
+
+  # ---- Registration service: cycles, applicants, exam fee, money ledger ---------------------------------------
+
+  registration:
+    <<: *node
+    command: ["node", "services/registration/dist/main.js"]
+    environment: &registration-env
+      PORT: "3000"
+      SERVICE_NAME: registration
+      DATABASE_URL: postgres://registration:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/registration
+      AMQP_URL: *amqp-url
+      GATEWAY_URL: http://simulators:4000/gateway
+      GATEWAY_SECRET: ${GATEWAY_SECRET:-local-gateway-secret}
+    ports:
+      - "127.0.0.1:3001:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # Worker: asks the gateway about orders whose callback is late or lost, and refunds duplicate captures.
+  registration-reconciler:
+    <<: *node
+    command: ["node", "services/registration/dist/reconciler.js"]
+    environment:
+      <<: *registration-env
+      SERVICE_NAME: registration-reconciler
+      RECONCILE_AFTER_MS: ${RECONCILE_AFTER_MS:-10000}
+      RECONCILE_INTERVAL_MS: "2000"
+    depends_on:
+      registration: { condition: service_healthy }
+
   # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
 
   # The full automated test suite, against the real data stores above.
@@ -93,9 +157,14 @@ services:
       DATABASE_ADMIN_URL: postgres://admin:${POSTGRES_PASSWORD:-local-admin-pw}@postgres:5432/postgres
       AMQP_URL: amqp://parikshahub:${RABBITMQ_PASSWORD:-local-rabbit-pw}@rabbitmq:5672
       LOG_LEVEL: warn
+      REGISTRATION_URL: http://registration:3000
+      SIMULATORS_URL: http://simulators:4000
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      registration-reconciler: { condition: service_started }
+      simulators: { condition: service_healthy }
 
 volumes:
   pgdata:

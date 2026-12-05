@@ -1,0 +1,148 @@
+import { randomUUID } from "node:crypto";
+import express, { type NextFunction, type Request, type Response } from "express";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { log, newCause, withTrace, type Cause } from "@ph/messaging";
+import { applicationSchema, registerApplicant } from "./applicants.js";
+import { Conflict, NotFound } from "./cycles.js";
+import { isValidGatewaySignature } from "./gateway-client.js";
+import { checkInvariants } from "./invariants.js";
+import { applyGatewayVerdict, startPayment } from "./payments.js";
+
+type Traced = Request & { cause: Cause; rawBody?: Buffer };
+
+/** The trace this request runs under (set by the middleware below), for any route's request type. */
+const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
+
+export function createApp(pool: Pool) {
+  const app = express();
+
+  // Keep the exact request bytes: the gateway's signature is computed over them, not over re-serialised JSON.
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        (req as Traced).rawBody = buf;
+      },
+    }),
+  );
+
+  // Every request runs under a trace id: the caller's (x-trace-id) or a new one. Logs and events inherit it.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const traceId = (req.header("x-trace-id") ?? randomUUID()).slice(0, 64);
+    (req as Traced).cause = newCause(traceId);
+    res.setHeader("x-trace-id", traceId);
+    withTrace({ traceId }, () => next());
+  });
+
+  app.get("/health", async (_req, res) => {
+    await pool.query("select 1");
+    res.json({ ok: true, service: "registration" });
+  });
+
+  // ---- exam cycles ----
+  const cycleSchema = z.object({
+    id: z.string().regex(/^[a-z0-9-]{3,40}$/).optional(),
+    name: z.string().min(1).max(120),
+    feePaise: z.int().positive().default(50_000),
+  });
+
+  app.post("/cycles", async (req, res) => {
+    const body = cycleSchema.parse(req.body);
+    const id = body.id ?? `cycle-${randomUUID().slice(0, 8)}`;
+    const { rowCount } = await pool.query(
+      `insert into cycles (id, name, fee_paise) values ($1, $2, $3) on conflict (id) do nothing`,
+      [id, body.name, body.feePaise],
+    );
+    res.status(rowCount ? 201 : 200).json({ id, name: body.name, feePaise: body.feePaise, created: Boolean(rowCount) });
+  });
+
+  app.get("/cycles/:cycleId", async (req, res) => {
+    const { rows } = await pool.query(`select * from cycles where id = $1`, [req.params.cycleId]);
+    if (!rows[0]) throw new NotFound("no such cycle");
+    res.json(rows[0]);
+  });
+
+  /** Move a cycle's clock. Test and operator use only (protected by the operator token once auth lands). */
+  app.post("/cycles/:cycleId/clock", async (req, res) => {
+    const body = z.object({ offsetMs: z.int().optional(), advanceMs: z.int().optional() }).parse(req.body);
+    const { rows } = await pool.query(
+      `update cycles set clock_offset_ms = coalesce($2, clock_offset_ms + coalesce($3, 0))
+        where id = $1 returning clock_offset_ms`,
+      [req.params.cycleId, body.offsetMs ?? null, body.advanceMs ?? null],
+    );
+    if (!rows[0]) throw new NotFound("no such cycle");
+    res.json({ cycleId: req.params.cycleId, clockOffsetMs: Number(rows[0].clock_offset_ms) });
+  });
+
+  // ---- applicants ----
+  app.post("/cycles/:cycleId/applicants", async (req, res) => {
+    const input = applicationSchema.parse(req.body);
+    const result = await registerApplicant(pool, req.params.cycleId as string, input, causeOf(req));
+    res.status(201).json(result);
+  });
+
+  app.get("/applicants/:id", async (req, res) => {
+    const { rows } = await pool.query(
+      `select id, cycle_id, application_no, full_name, fee_status, applied_at from applicants where id = $1`,
+      [req.params.id],
+    );
+    if (!rows[0]) throw new NotFound("no such applicant");
+    const orders = await pool.query(
+      `select id, status, amount_paise, gateway_order_id, created_at from payment_orders
+        where applicant_id = $1 order by created_at`,
+      [req.params.id],
+    );
+    res.json({ ...rows[0], orders: orders.rows });
+  });
+
+  // ---- payments ----
+  app.post("/applicants/:id/payments", async (req, res) => {
+    const result = await startPayment(pool, req.params.id as string);
+    res.status(result.result === "order" ? 200 : 409).json(result);
+  });
+
+  const callbackSchema = z.object({
+    event: z.string(),
+    orderId: z.string(),
+    paymentId: z.string().nullable(),
+    status: z.enum(["captured", "failed"]),
+  });
+
+  app.post("/payments/gateway-callback", async (req, res) => {
+    const traced = req as Traced;
+    if (!traced.rawBody || !isValidGatewaySignature(traced.rawBody, req.header("x-gateway-signature"))) {
+      log.warn("gateway callback with a missing or wrong signature rejected");
+      res.status(401).json({ error: "invalid signature" });
+      return;
+    }
+    const body = callbackSchema.parse(req.body);
+    const verdict = await applyGatewayVerdict(
+      pool,
+      { gatewayOrderId: body.orderId, status: body.status, paymentId: body.paymentId, source: "callback" },
+      traced.cause,
+    );
+    log.info({ gatewayOrderId: body.orderId, verdict }, "gateway callback applied");
+    // Always 200 for a valid callback, even a duplicate: the gateway must stop retrying it.
+    res.json({ verdict });
+  });
+
+  // ---- operations ----
+  app.get("/internal/invariants", async (req, res) => {
+    res.json(await checkInvariants(pool, req.query.cycle as string | undefined));
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof z.ZodError) {
+      res.status(400).json({ error: "invalid request", issues: err.issues });
+    } else if (err instanceof NotFound) {
+      res.status(404).json({ error: err.message });
+    } else if (err instanceof Conflict) {
+      res.status(409).json({ error: err.message });
+    } else {
+      log.error({ err }, "request failed");
+      res.status(500).json({ error: "internal error" });
+    }
+  });
+
+  return app;
+}
