@@ -56,7 +56,7 @@ beforeAll(async () => {
   for (const s of [1, 2, 3]) shifts[String(s)] = { key: (await api("GET", `${SIM}/hub/answer-key?cycleId=${cycleId}&shift=${s}`)).body.key };
   await api("POST", `${E}/cycles/${cycleId}/synthetic-sheets/for`, { candidates: people.map((p) => ({ candidateId: p.id, shift: p.shift })), seed: 12 });
   await api("POST", `${E}/cycles/${cycleId}/synthetic-sheets`, { count: EXTRA, seed: 13 });
-  await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "provisional", reason: "final key for this test", shifts });
+  await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "revised", reason: "final key for this test", shifts });
   await waitFor(revisionsOf, (r) => r.revisions[0]?.status === "normalised", "marks normalised", 120_000);
   await api("PUT", `${RES}/cycles/${cycleId}/departments`, {
     departments: [

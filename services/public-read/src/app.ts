@@ -75,7 +75,7 @@ export function createApp(pool: Pool, cache: Cache | null) {
       return;
     }
 
-    const key = `result:${cycleId}:${v.revision}:${candidateId}`;
+    const key = `result2:${cycleId}:${v.revision}:${candidateId}`;
     let body = cache ? await cache.get(key).catch(() => null) : null;
     if (!body) {
       const row = await pool.query(
@@ -90,9 +90,19 @@ export function createApp(pool: Pool, cache: Cache | null) {
           where c.cycle_id = $1 and c.candidate_id = $2 and c.revision <= $3 order by c.revision`,
         [cycleId, candidateId, v.revision],
       );
+      // Removed by a correction: no row in the visible revision, but an earlier one had it. The candidate is still
+      // told, with the revision and reason (invariant 7), after proving who they are against that earlier row.
+      const earlier = r
+        ? null
+        : await pool.query<{ dob: string | null }>(
+            `select date_of_birth::text as dob from result_rows
+              where cycle_id = $1 and candidate_id = $2 and revision < $3 order by revision desc limit 1`,
+            [cycleId, candidateId, v.revision],
+          );
+      const changes = history.rows.map((h) => ({ revision: h.revision, reason: h.reason, publishedAt: h.publish_at, before: h.before, after: h.after }));
       body = JSON.stringify({
-        found: Boolean(r),
-        dob: r?.dob ?? null,
+        found: Boolean(r ?? earlier?.rows[0]),
+        dob: r?.dob ?? earlier?.rows[0]?.dob ?? null,
         result: r
           ? {
               cycleId,
@@ -104,19 +114,22 @@ export function createApp(pool: Pool, cache: Cache | null) {
               wrongAnswers: r.wrong,
               shift: r.shift,
               selectedFor: r.department_code,
-              changes: history.rows.map((h) => ({ revision: h.revision, reason: h.reason, publishedAt: h.publish_at, before: h.before, after: h.after })),
+              changes,
             }
-          : null,
+          : { cycleId, revision: v.revision, withdrawn: true, changes },
       });
       if (cache) await cache.set(key, body, 3600).catch(() => undefined);
     }
     const parsed = JSON.parse(body) as { found: boolean; dob: string | null; result: unknown };
-    // Rows from registered candidates carry a date of birth that must match. (Scale-test rows without one do not.)
-    if (!parsed.found || (parsed.dob !== null && parsed.dob !== dob)) {
+    // The date of birth is the proof of identity: no match, no result. A row that has none (bulk scale-test data)
+    // cannot be looked up by anybody.
+    if (!parsed.found || parsed.dob === null || parsed.dob !== dob) {
       res.status(404).json({ status: "no_result", message: "no result for these details" });
       return;
     }
-    res.setHeader("cache-control", "private, max-age=60");
+    // Never let a browser keep this past the minute a newer revision goes live.
+    const untilNext = v.nextChangeAt === null ? 60 : Math.max(0, Math.floor((v.nextChangeAt - v.now) / 1000));
+    res.setHeader("cache-control", `private, max-age=${Math.min(untilNext, 60)}`);
     res.json(parsed.result);
   });
 

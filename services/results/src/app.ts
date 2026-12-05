@@ -77,13 +77,18 @@ export function createApp(pool: Pool) {
     res.json(rows);
   });
 
-  /** A department's selections in the live revision (what its own systems receive by webhook and feed). */
+  /**
+   * A department's selections: in the live revision, or in ?revision=N. Notifications ask by number, so a message
+   * about revision 1 that is processed late still carries revision 1's list, not whatever is live by then.
+   */
   app.get("/cycles/:cycleId/departments/:code/selections", async (req, res) => {
     const { rows } = await pool.query(
       `select r.revision, x.rank, x.candidate_id, x.application_no, x.normalised_centi / 100.0 as normalised
          from revisions r join revision_rows x on x.cycle_id = r.cycle_id and x.revision = r.revision
-        where r.cycle_id = $1 and r.status = 'published' and x.department_code = $2 order by x.rank`,
-      [req.params.cycleId, req.params.code],
+        where r.cycle_id = $1 and x.department_code = $2
+          and case when $3::int is null then r.status = 'published' else r.revision = $3 and r.status <> 'scheduled' end
+        order by x.rank`,
+      [req.params.cycleId, req.params.code, req.query.revision === undefined ? null : Number(req.query.revision)],
     );
     res.json(rows);
   });

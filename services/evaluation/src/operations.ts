@@ -166,14 +166,15 @@ export const reviewSchema = z.object({
 
 export async function submitReview(pool: Pool, sheetId: string, input: z.infer<typeof reviewSchema>, cause: Cause, clock: Clock) {
   return inTransaction(pool, async (tx) => {
-    const task = await tx.query<{ claimed_by: string | null; status: string }>(
-      `select claimed_by, status from review_tasks where sheet_id = $1 for update`,
+    const task = await tx.query<{ claimed_by: string | null; status: string; claimed_until: Date | null }>(
+      `select claimed_by, status, claimed_until from review_tasks where sheet_id = $1 for update`,
       [sheetId],
     );
     const t = task.rows[0];
     if (!t) throw new HttpError(404, "this sheet is not in the review queue");
     if (t.status === "done") return { result: "already reviewed" };
-    if (t.claimed_by !== input.reviewer) throw new HttpError(409, "claim this sheet first (or your claim expired)");
+    const expired = !t.claimed_until || t.claimed_until.getTime() < clock.now().getTime();
+    if (t.claimed_by !== input.reviewer || expired) throw new HttpError(409, "claim this sheet first (or your claim expired)");
     await tx.query(`update sheets set responses = $2 where id = $1`, [sheetId, input.responses]);
     await tx.query(`update review_tasks set status = 'done', resolved_at = $2 where sheet_id = $1`, [sheetId, clock.now()]);
     // Back from review: the same checks as a machine-read sheet (attendance may have changed meanwhile).

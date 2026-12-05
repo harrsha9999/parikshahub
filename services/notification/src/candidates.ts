@@ -40,8 +40,17 @@ export async function queueNews(
       await sendJob(tx, QUEUES[channel], { type: "notify.send", cycleId, aggregateId: ids[i]!, data: { notificationIds: ids.slice(i, i + BATCH) } }, cause, clock);
     }
   }
-  const noContact = candidateIds.length - (await tx.query<{ n: number }>(`select count(*)::int as n from contacts where candidate_id = any($1::uuid[])`, [candidateIds])).rows[0]!.n;
-  if (noContact > 0) log.warn({ cycleId, key, noContact }, "candidates without contact details cannot be notified");
+  // Everyone who did not get a notification row (no phone number yet) is remembered. Deciding by "has no
+  // notification" rather than "has no contact" leaves no gap if the number arrives between the two statements.
+  const waiting = await tx.query(
+    `insert into pending_news (candidate_id, key, cycle_id, text, created_at)
+     select c, $2, $1, $3, $5 from unnest($4::uuid[]) as t(c)
+      where not exists (select 1 from notifications n where n.candidate_id = c and n.key = $2)
+     on conflict (candidate_id, key) do nothing`,
+    [cycleId, key, text, candidateIds, clock.now()],
+  );
+  const noContact = waiting.rowCount ?? 0;
+  if (noContact > 0) log.warn({ cycleId, key, noContact }, "no contact details yet: kept, and sent when they arrive");
   return {
     queued: inserted.rowCount ?? 0,
     bySms: inserted.rows.filter((r) => r.primary_channel === "sms").length,
@@ -134,12 +143,34 @@ export async function recordReceipt(pool: Pool, channel: Channel, ref: string, m
   });
 }
 
+/** Send what was waiting for a phone number that has now arrived. */
+export async function releasePending(pool: Pool, cause: Cause, clock: Clock): Promise<number> {
+  return inTransaction(pool, async (tx) => {
+    const ready = await tx.query<{ candidate_id: string; key: string; cycle_id: string; text: string }>(
+      `delete from pending_news p
+        where (p.candidate_id, p.key) in (
+              select q.candidate_id, q.key from pending_news q join contacts c on c.candidate_id = q.candidate_id
+               limit 5000 for update of q skip locked)
+        returning p.candidate_id, p.key, p.cycle_id, p.text`,
+    );
+    const groups = new Map<string, { cycleId: string; key: string; text: string; ids: string[] }>();
+    for (const r of ready.rows) {
+      const g = groups.get(`${r.cycle_id}|${r.key}`) ?? { cycleId: r.cycle_id, key: r.key, text: r.text, ids: [] };
+      g.ids.push(r.candidate_id);
+      groups.set(`${r.cycle_id}|${r.key}`, g);
+    }
+    for (const g of groups.values()) await queueNews(tx, g.cycleId, g.key, g.text, g.ids, cause, clock);
+    return ready.rowCount ?? 0;
+  });
+}
+
 /**
  * One pass of the sweeper: a notification whose channel gave no receipt in time (the SMS vendor drops about 2%
  * silently; WhatsApp receipts come late) is sent on the other channel, once. When both channels have been tried and
  * neither confirmed, it is marked unreached and someone is told.
  */
 export async function sweepOnce(pool: Pool, cause: Cause, clock: Clock) {
+  await releasePending(pool, cause, clock);
   return inTransaction(pool, async (tx) => {
     const due = await tx.query<{ id: string; cycle_id: string; channel: Channel }>(
       `select n.id, n.cycle_id, d.channel

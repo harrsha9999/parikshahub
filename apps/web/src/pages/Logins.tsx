@@ -6,7 +6,7 @@ const ROLES: Array<[string, string, string]> = [
   ["hub", "Scanning hub uploads", "/api/evaluation/hubs/*"],
   ["reviewer", "Human review of unreadable sheets", "/api/evaluation/* (review)"],
   ["helpdesk", "Read-only lookups: admit card status, why marks changed", "GET only"],
-  ["department", "A recruiting department's selections feed", "/api/notification/departments/*"],
+  ["department", "The Public Works (PWD) department's selections feed", "/api/notification/departments/PWD/*"],
 ];
 
 export function Logins() {

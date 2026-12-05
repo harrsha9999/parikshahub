@@ -55,7 +55,7 @@ to its source.
 | Rounding. | Raw marks are integer quarters; normalisation runs in Postgres numeric (decimal); rounded once, half away from zero, to 2 dp. |
 | Ties after wrong answers and date of birth. | Candidate id. Unknown date of birth sorts after known ones. |
 | Double bubble. | Counts as wrong (usual OMR practice). |
-| "Never wrong" vs corrections. | A hard gate before publishing; numbered revisions after. |
+| "Never wrong" vs corrections. | A hard gate before publishing (final key, every announced sheet arrived, attendance complete); numbered revisions after. |
 | QR "anyone can check" vs privacy. | The QR carries a signed card id and version; the check shows VALID/INVALID with initials, last four of the application number, centre and shift only. |
 | Absent but a sheet exists. | Flagged, not scored; a late absence flags an already scored sheet and triggers a new normalisation. The latest record **as recorded at the centre** wins, not the latest to arrive. |
 | How posts map to candidates (not stated). | Posts filled in merit order, departments in their published order. Reservation categories are out of scope. (Asked the board.) |
@@ -184,7 +184,8 @@ Every scenario has an automated test that runs against the live containers, and 
 | 18 | Merit list deleted and rebuilt | Pass | same SHA-256 fingerprint; read model rebuilt too |
 
 Property-based (random) tests: allocation capacity/one seat/needs/determinism (invariants 2 and 3) and the
-amendment, 300 worlds each; scoring rules, 500 random sheets; messaging: duplicates, relay crash, retries, poison,
+amendment, 300 worlds each; 200 sequences of several centre cancellations; 15 random sequences of hub upload actions
+against the live API (invariant 4); scoring rules, 500 random sheets; messaging: duplicates, relay crash, retries, poison,
 corrupt and a SIGKILLed worker.
 
 ## 7. Known bugs and limitations (honest list)
@@ -196,20 +197,31 @@ corrupt and a SIGKILLed worker.
   upload, hashing, review, quarantine and scoring around it are real.
 - **Logins** are per-role HTTP basic auth at the entry point with published demo passwords. A production system
   would use the board's identity provider and per-user accounts.
-- **Candidates** look up results with id + date of birth; there is no candidate account, so a candidate's own admit
-  card download goes through staff APIs in this build.
-- **Card status** is served by allocation, not yet by the read model; its queue position is counted live (fine at
-  tens of thousands, slow at 9 lakh).
+- **No candidate admit card page.** Candidates look up results with id + date of birth, but card status and download
+  go through staff APIs in this build. There are no screens for applying, paying, objections or review either.
+- **Card status and QR checks have no read model of their own.** Allocation serves both, so they go down with it,
+  against the brief. The queue position is also counted live (fine at tens of thousands, slow at 9 lakh).
 - **Late joiners.** A consumer queue created after an event was published misses it; read models rebuild through
   service APIs, but there is no generic outbox replay to a new consumer yet.
-- **Centres that never report attendance** are not detected by the gate (it only knows centres that sent some).
+- **Centres that never report attendance** are not detected by the gate: it knows only centres that sent records or
+  closed a shift. It needs the list of expected centres from allocation.
+- **Injectable time is partial.** Publication and result visibility follow the cycle's clock; review claims,
+  notification receipt timeouts and webhook back-off use real time.
+- **Seeds do not fix everything.** The seed reaches the data generators and property tests, but several tests still
+  use random cycle and candidate ids.
+- **Late registration events.** A date of birth that arrives after a revision is written does not change that
+  revision; that candidate cannot look the result up until a correction is published.
+- **Notification invariant** reports, but does not fail on, recipients whose phone number never arrives (bulk
+  scale-test candidates have none).
+- **OpenAPI** lists every public and department route, but many request and response bodies are generic objects.
+- **Result day capacity.** One 2-vCPU machine sustains about 250 lookups/s, below the brief's average of ~560/s.
 - **Simulator state** (gateway orders, vendor stats) is in memory; restarting the simulators forgets it.
 - Reservation categories, waiver verification by finance, and the objection window deadline are not modelled.
 
 ## 8. Where AI was used, and how its output was checked
 
 The code, tests and documents were written with Claude (Anthropic) as a pair programmer, working in the repository
-with the candidate reviewing each step. The checks:
+directed by the candidate. The checks:
 
 - Every behaviour that matters has a test that runs against the real containers, and several were written to try
   to break the code rather than confirm it (killed workers, duplicate events with new ids, refund timeouts after the
@@ -221,4 +233,10 @@ with the candidate reviewing each step. The checks:
   tests, not by loosening the code.
 - Property tests were themselves checked: we measured how many random worlds were real allocations (85%) so the test
   was not passing on empty cases.
-- The candidate walked through each component, ran the commands, and can explain and change any line.
+- A second AI tool (OpenAI Codex) reviewed the finished repository against the brief and attacked it with extra
+  checks. It found real defects the 18 scenarios had not: results publishable on a provisional key, with uploads
+  missing or a centre's attendance absent; a result without a date of birth readable by anyone; a second centre
+  cancellation moving people into the first cancelled centre; a department login reading other departments;
+  notifications dropped when the phone number was late. These are fixed, with tests in
+  `tests/scenarios/invariants-regressions.test.ts`. The lesson: tests written by the author of the code mostly
+  confirm what the author already thought of.

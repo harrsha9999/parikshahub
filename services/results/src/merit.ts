@@ -23,7 +23,10 @@ export async function buildMerit(tx: PoolClient, cycleId: string, normVersion: n
   // the second waits for the first to commit, then sees the list exists and skips.
   await tx.query(`select pg_advisory_xact_lock(hashtext('merit:' || $1 || ':' || $2))`, [cycleId, normVersion]);
   const exists = await tx.query(`select 1 from merit_lists where cycle_id = $1 and norm_version = $2`, [cycleId, normVersion]);
-  if (exists.rowCount) return { built: false };
+  if (exists.rowCount) {
+    await repairLateFacts(tx, cycleId, normVersion);
+    return { built: false };
+  }
 
   let after = "00000000-0000-0000-0000-000000000000";
   let keyVersion = 0;
@@ -63,6 +66,16 @@ export async function buildMerit(tx: PoolClient, cycleId: string, normVersion: n
   }
   // Fresh rows have no planner statistics: without this the ranking self-join below is a nested loop (n x n).
   await tx.query(`analyze merit_rows`);
+  await rankMerit(tx, cycleId, normVersion);
+  await tx.query(
+    `insert into merit_lists (cycle_id, norm_version, key_version, input_hash, candidates, built_at) values ($1, $2, $3, $4, $5, $6)`,
+    [cycleId, normVersion, keyVersion, inputHash, total, clock.now()],
+  );
+  log.info({ cycleId, normVersion, candidates: total }, "merit list built");
+  return { built: true, candidates: total, keyVersion };
+}
+
+async function rankMerit(tx: PoolClient, cycleId: string, normVersion: number) {
   await tx.query(
     `update merit_rows m set rank = r.rank
        from (select candidate_id,
@@ -71,12 +84,22 @@ export async function buildMerit(tx: PoolClient, cycleId: string, normVersion: n
       where m.cycle_id = $1 and m.norm_version = $2 and m.candidate_id = r.candidate_id`,
     [cycleId, normVersion],
   );
-  await tx.query(
-    `insert into merit_lists (cycle_id, norm_version, key_version, input_hash, candidates, built_at) values ($1, $2, $3, $4, $5, $6)`,
-    [cycleId, normVersion, keyVersion, inputHash, total, clock.now()],
+}
+
+/**
+ * A registration event can be slower than the marks. Dates of birth that arrived after the list was built are
+ * filled in and the list re-ranked (date of birth breaks ties). Once a revision has been written from this list it is
+ * left alone: published revisions must rebuild identically (scenario 18).
+ */
+async function repairLateFacts(tx: PoolClient, cycleId: string, normVersion: number) {
+  const used = await tx.query(`select 1 from revisions where cycle_id = $1 and norm_version = $2`, [cycleId, normVersion]);
+  if (used.rowCount) return;
+  const repaired = await tx.query(
+    `update merit_rows m set date_of_birth = f.date_of_birth from candidate_facts f
+      where m.cycle_id = $1 and m.norm_version = $2 and f.candidate_id = m.candidate_id and m.date_of_birth is null`,
+    [cycleId, normVersion],
   );
-  log.info({ cycleId, normVersion, candidates: total }, "merit list built");
-  return { built: true, candidates: total, keyVersion };
+  if (repaired.rowCount) await rankMerit(tx, cycleId, normVersion);
 }
 
 /** Write a revision's rows (rank, marks, selected department) from a merit list and a departments snapshot. */

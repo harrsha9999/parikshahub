@@ -105,13 +105,21 @@ export function createApp(pool: Pool) {
       params,
     );
     const inProgress = await pool.query<{ n: number }>(`select count(*)::int as n from notifications n where n.status = 'queued' ${f}`, params);
-    const v = [...unreached.rows, ...twice.rows];
+    // Owed but not sent: waiting for a phone number is reported; a number that has been here for 5 minutes with the
+    // news still unsent is a violation (the sweeper should have released it).
+    const waiting = await pool.query<{ n: number }>(`select count(*)::int as n from pending_news n where true ${f}`, params);
+    const stuck = await pool.query(
+      `select n.candidate_id, n.key from pending_news n join contacts c on c.candidate_id = n.candidate_id
+        where n.created_at < now() - interval '5 minutes' ${f} limit 50`,
+      params,
+    );
+    const v = [...unreached.rows, ...twice.rows, ...stuck.rows];
     res.json([
       {
         invariant: 9,
         name: "Every candidate is notified through at least one channel, never twice on the same channel",
         ok: v.length === 0,
-        detail: v.length === 0 ? `ok; ${inProgress.rows[0]!.n} notification(s) still in progress` : `${unreached.rowCount} unreached, ${twice.rowCount} sent twice on one channel`,
+        detail: v.length === 0 ? `ok; ${inProgress.rows[0]!.n} notification(s) still in progress; ${waiting.rows[0]!.n} waiting for a phone number` : `${unreached.rowCount} unreached, ${twice.rowCount} sent twice on one channel, ${stuck.rowCount} owed and not sent`,
         violations: v,
       },
     ]);

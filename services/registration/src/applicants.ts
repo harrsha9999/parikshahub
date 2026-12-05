@@ -29,7 +29,8 @@ export async function registerApplicant(pool: Pool, cycleId: string, input: Appl
     const clock = await clockFor(tx, cycleId);
     const now = clock.now();
     const id = randomUUID();
-    const applicationNo = `PH-${id.slice(0, 8).toUpperCase()}`;
+    // 16 hex digits of the random id. Eight (32 bits) would collide for about 94 pairs among 9 lakh applicants.
+    const applicationNo = `PH-${id.replaceAll("-", "").slice(0, 16).toUpperCase()}`;
     const feeStatus = input.feeWaiver ? "waived" : "pending";
 
     await tx.query(

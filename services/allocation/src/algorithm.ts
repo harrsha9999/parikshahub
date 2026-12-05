@@ -237,7 +237,10 @@ export function moveDisplaced(
   current: readonly Assignment[],
   cancelledCentreId: string,
   candidates: ReadonlyMap<string, CandidateInput>,
+  /** Centres cancelled by earlier amendments: they have empty seats now, and nobody may be moved into them. */
+  alreadyCancelled: ReadonlySet<string> = new Set(),
 ): Assignment[] {
+  const closed = new Set([...alreadyCancelled, cancelledCentreId]);
   const byId = new Map(centres.map((c) => [c.id, c]));
   const cancelled = byId.get(cancelledCentreId);
   if (!cancelled) throw new Error(`unknown centre ${cancelledCentreId}`);
@@ -249,7 +252,7 @@ export function moveDisplaced(
   type Free = { scribe: number[]; ground: number[]; upper: number[] };
   const free = new Map<string, Free>();
   for (const c of centres) {
-    if (c.id === cancelledCentreId) continue;
+    if (closed.has(c.id)) continue;
     for (const shift of SHIFTS) {
       const f: Free = { scribe: [], ground: [], upper: [] };
       for (let n = 1; n <= c.capacity; n++) {
@@ -271,7 +274,7 @@ export function moveDisplaced(
     }
     return null;
   };
-  const centresIn = (district: string) => centres.filter((c) => c.districtCode === district && c.id !== cancelledCentreId).sort((a, b) => byString(a.id, b.id));
+  const centresIn = (district: string) => centres.filter((c) => c.districtCode === district && !closed.has(c.id)).sort((a, b) => byString(a.id, b.id));
   const districts = [...new Set(centres.map((c) => c.districtCode))].sort(byString);
 
   const order = (a: Assignment) => (a.needsScribe || a.needsGroundFloor ? 0 : 1);

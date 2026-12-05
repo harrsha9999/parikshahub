@@ -40,10 +40,17 @@ export const options = { scenarios, thresholds, summaryTrendStats: ["avg", "p(50
 
 export function setup() {
   // The candidate list comes from the results service (operator login), as a real load generator would be given.
-  const res = http.get(`${BASE}/api/results/internal/cycles/${CYCLE}/revisions/${REVISION}/rows?limit=10000`, { headers: { authorization: AUTH } });
-  if (res.status !== 200) throw new Error(`cannot load candidates: HTTP ${res.status}`);
-  const rows = res.json().map((r) => ({ id: r.candidate_id, dob: r.date_of_birth || "2000-01-01" }));
-  if (rows.length === 0) throw new Error("no published results to look up; run the seed first");
+  // Only candidates with a date of birth can be looked up, so page through the whole revision and keep those.
+  const rows = [];
+  for (let afterRank = 0; ; ) {
+    const res = http.get(`${BASE}/api/results/internal/cycles/${CYCLE}/revisions/${REVISION}/rows?afterRank=${afterRank}&limit=10000`, { headers: { authorization: AUTH } });
+    if (res.status !== 200) throw new Error(`cannot load candidates: HTTP ${res.status}`);
+    const page = res.json();
+    if (page.length === 0) break;
+    for (const r of page) if (r.date_of_birth) rows.push({ id: r.candidate_id, dob: String(r.date_of_birth).slice(0, 10) });
+    afterRank = page[page.length - 1].rank;
+  }
+  if (rows.length === 0) throw new Error("no published results with a date of birth; run the seed first");
   return { rows };
 }
 

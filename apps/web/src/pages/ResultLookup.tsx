@@ -44,7 +44,13 @@ export function ResultLookup() {
       )}
       {state.status === "done" && state.code === 200 && (
         <>
-          <div className="card">
+          {r.withdrawn && (
+            <div className="card">
+              <h2>No longer in the result <span className="badge warn">revision {r.revision}</span></h2>
+              <p className="note">A correction removed your entry. The reason is below.</p>
+            </div>
+          )}
+          {!r.withdrawn && <div className="card">
             <h2>Your result <span className="badge info">revision {r.revision}</span></h2>
             <div className="result-big">
               <div><div className="k">Rank</div><div className="v">{r.rank}</div></div>
@@ -53,7 +59,7 @@ export function ResultLookup() {
               <div><div className="k">Wrong answers</div><div className="v">{r.wrongAnswers}</div></div>
               <div><div className="k">Selected for</div><div className="v">{r.selectedFor ?? "-"}</div></div>
             </div>
-          </div>
+          </div>}
           {r.changes.length > 0 && (
             <div className="card">
               <h2>Why your result changed</h2>

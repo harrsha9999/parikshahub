@@ -173,3 +173,31 @@ function shuffle<T>(items: readonly T[], seed: number): T[] {
   }
   return out;
 }
+
+describe("centre cancellations in sequence (property-based)", () => {
+  it("never moves anyone into any cancelled centre, however many cancel one after another (200 random sequences)", () => {
+    fc.assert(
+      fc.property(centresArb, candidatesArb, fc.array(fc.nat(7), { minLength: 2, maxLength: 4 }), (centres, candidates, picks) => {
+        const first = allocate(centres, candidates);
+        if (!first.ok) return;
+        const byId = new Map(candidates.map((c) => [c.id, c]));
+        const cancelled = new Set<string>();
+        let seats = first.assignments;
+        for (const pick of picks) {
+          const centre = centres[pick % centres.length]!.id;
+          if (cancelled.has(centre)) continue;
+          try {
+            seats = moveDisplaced(centres, seats, centre, byId, cancelled);
+          } catch {
+            return; // refused as a whole: no suitable seat left, nothing changes
+          }
+          cancelled.add(centre);
+          expect(seats.filter((a) => cancelled.has(a.centreId))).toEqual([]);
+          expect(seats).toHaveLength(candidates.length);
+          expect(new Set(seats.map((a) => `${a.centreId}|${a.shift}|${a.seatNo}`)).size).toBe(seats.length);
+        }
+      }),
+      { numRuns: 200, seed: 42 },
+    );
+  });
+});

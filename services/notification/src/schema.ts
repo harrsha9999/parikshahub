@@ -16,6 +16,19 @@ export const contacts = pgTable("contacts", {
   fullName: text("full_name"),
 });
 
+/** News owed to a candidate whose phone number has not arrived yet. Kept until it can be sent; never dropped. */
+export const pendingNews = pgTable(
+  "pending_news",
+  {
+    candidateId: uuid("candidate_id").notNull(),
+    key: text("key").notNull(),
+    cycleId: text("cycle_id").notNull(),
+    text: text("text").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.candidateId, t.key] })],
+);
+
 export const notifications = pgTable(
   "notifications",
   {

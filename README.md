@@ -103,7 +103,7 @@ Staff pages and APIs ask for a login (HTTP basic auth). These are demo credentia
 | `hub` | `ph-hub-demo` | sheet uploads |
 | `reviewer` | `ph-reviewer-demo` | the human review queue |
 | `helpdesk` | `ph-helpdesk-demo` | read-only: admit card status, why marks changed, revisions |
-| `department` | `ph-department-demo` | a department's selections feed |
+| `department` | `ph-department-demo` | the Public Works (PWD) selections feed only |
 
 Candidates do not log in: results take the candidate id and date of birth; admit cards are checked by their QR code.
 

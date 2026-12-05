@@ -29,7 +29,11 @@ export async function executeRun(tx: PoolClient, runId: string, cause: Cause, cl
     try {
       const byCandidate = new Map(candidates.map((c) => [c.id, c]));
       let assignments = result.assignments;
-      for (const a of amendments) assignments = moveDisplaced(centres, assignments, a.centre_id, byCandidate);
+      const cancelled = new Set<string>();
+      for (const a of amendments) {
+        assignments = moveDisplaced(centres, assignments, a.centre_id, byCandidate, cancelled);
+        cancelled.add(a.centre_id);
+      }
       const stats = { ...result.stats, byPrefRank: { "0": 0, "1": 0, "2": 0, "3": 0 } as typeof result.stats.byPrefRank };
       for (const a of assignments) stats.byPrefRank[String(a.prefRank) as "0"]++;
       result = { ok: true, assignments, outputHash: hashAssignments(assignments), stats };

@@ -79,7 +79,7 @@ const shifts = {};
 for (const s of [1, 2, 3]) shifts[String(s)] = { key: (await call("GET", `${URL.simulators}/hub/answer-key?cycleId=${CYCLE}&shift=${s}`)).body.key };
 await call("POST", `${URL.evaluation}/cycles/${CYCLE}/synthetic-sheets/for`, { candidates: people.map((p) => ({ candidateId: p.id, shift: p.shift })), seed: 2027 });
 await call("POST", `${URL.evaluation}/cycles/${CYCLE}/synthetic-sheets`, { count: CROWD, seed: 2028 });
-await call("POST", `${URL.evaluation}/cycles/${CYCLE}/key-sets`, { kind: "provisional", reason: "final answer key (demo)", shifts });
+await call("POST", `${URL.evaluation}/cycles/${CYCLE}/key-sets`, { kind: "revised", reason: "final answer key (demo)", shifts });
 await until("marks normalised", async () => (await call("GET", `${URL.evaluation}/cycles/${CYCLE}/revisions`)).body.revisions?.[0]?.status === "normalised");
 log("exam scored and normalised");
 

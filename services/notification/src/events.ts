@@ -69,7 +69,7 @@ export async function handleEvent(message: Envelope, tx: PoolClient) {
       const depts = await getJson<Array<{ code: string; webhook_url: string | null }>>(`/cycles/${cyc}/departments`);
       for (const code of d.affectedDepartments) {
         const dept = depts.find((x) => x.code === code);
-        const selections = await getJson<Array<{ rank: number; candidate_id: string; application_no: string | null; normalised: string }>>(`/cycles/${cyc}/departments/${encodeURIComponent(code)}/selections`);
+        const selections = await getJson<Array<{ rank: number; candidate_id: string; application_no: string | null; normalised: string }>>(`/cycles/${cyc}/departments/${encodeURIComponent(code)}/selections?revision=${d.revision}`);
         await queueDepartmentMessage(tx, d.cycleId, code, dept?.webhook_url ?? null, d.revision, "selections.published", {
           reason: d.reason,
           selections: selections.map((s) => ({ rank: s.rank, candidateId: s.candidate_id, applicationNo: s.application_no, normalised: Number(s.normalised) })),

@@ -9,7 +9,7 @@
 #   expert     evaluation + results (keys, objections, normalisation, publication)
 #   hub        sheet uploads        reviewer   the human review queue
 #   helpdesk   read-only (GET) on registration, allocation, evaluation, results
-#   department its selections feed
+#   department the Public Works (PWD) selections feed, and no other department's
 
 {$SITE_ADDRESS::80} {
 	encode gzip
@@ -136,7 +136,14 @@
 				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
 				department $2a$14$8pmckBPCFq.qgdm29.9sDu4HPxhCSaMhESPzID8UuO.gOqC60Vvwm
 			}
-			reverse_proxy notification:3000
+			# A department login reads its own department only. The demo login "department" is Public Works (PWD).
+			@own expression `{http.auth.user.id} == "operator" || ({http.auth.user.id} == "department" && {http.request.uri.path}.startsWith("/departments/PWD/"))`
+			handle @own {
+				reverse_proxy notification:3000
+			}
+			handle {
+				respond "this login belongs to another department" 403
+			}
 		}
 		handle {
 			basic_auth {

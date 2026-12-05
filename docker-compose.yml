@@ -561,6 +561,7 @@ services:
       REGISTRATION_V2_URL: http://registration-v2:3000
       OPS_URL: http://ops:3000
       SIMULATORS_URL: http://simulators:4000
+      GATEWAY_URL: http://caddy:80
       DOCKER_SOCKET: /var/run/docker.sock
     # Lets scenario tests kill and restart a worker container (scenario 4). Test-only: this service never runs
     # as part of the platform.

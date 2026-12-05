@@ -220,7 +220,7 @@ export function createApp(pool: Pool, storage: Storage) {
 
   app.post("/review/:sheetId", async (req, res) => {
     const input = reviewSchema.parse(req.body);
-    res.json(await submitReview(pool, req.params.sheetId as string, input, causeOf(req), clock));
+    res.json(await submitReview(pool, z.uuid().parse(req.params.sheetId), input, causeOf(req), clock));
   });
 
   // ---- scale data (operator only) ----
@@ -244,17 +244,34 @@ export function createApp(pool: Pool, storage: Storage) {
         )
       : null;
     if (!key.rows[0]) blockers.push("no answer key has been published");
+    else if (key.rows[0].kind === "provisional")
+      // Invariant 6 says the FINAL key. A provisional key is open to objections, so nothing may be published on it:
+      // after objections the experts publish the revised key (even if no answer changed), and that one can be.
+      blockers.push("only the provisional answer key has been published; results need the final (revised) key");
     else if (rev?.rows[0]?.status !== "normalised") blockers.push(`marks for key version ${key.rows[0].version} are not normalised yet (${rev?.rows[0]?.status}: ${rev?.rows[0]?.blocked_reason ?? ""})`);
     const sheets = await pool.query<{ status: string; n: number }>(
       `select status, count(*)::int as n from sheets where cycle_id = $1 and status in ('received', 'needs_review', 'quarantined', 'conflict') group by status`,
       [cycleId],
     );
     for (const s of sheets.rows) blockers.push(`${s.n} sheet(s) ${s.status.replace("_", " ")}: every sheet must be resolved first`);
+    // Sheets a hub announced in a manifest that have not arrived (a broken upload). The same bytes arriving through
+    // another hub count as arrived.
+    const missing = await pool.query<{ hub_id: string; batch_id: string; n: number }>(
+      `select i.hub_id, i.batch_id, count(*)::int as n
+         from batch_items i join upload_batches b on b.hub_id = i.hub_id and b.batch_id = i.batch_id
+        where b.cycle_id = $1 and i.received_at is null
+          and not exists (select 1 from sheets s where s.sha256 = i.sha256)
+        group by i.hub_id, i.batch_id`,
+      [cycleId],
+    );
+    for (const m of missing.rows) blockers.push(`${m.n} sheet(s) announced by ${m.hub_id} batch ${m.batch_id} have not arrived`);
+    // Full join: a centre that closed saying "10 records" and has sent none has no attendance row to join from.
     const att = await pool.query<{ centre_id: string; shift: number; received: number; expected: number | null }>(
-      `select a.centre_id, a.shift, count(*)::int as received, r.expected_records as expected
-         from attendance a left join centre_reports r on r.cycle_id = a.cycle_id and r.centre_id = a.centre_id and r.shift = a.shift
-        where a.cycle_id = $1 group by a.centre_id, a.shift, r.expected_records
-       having r.expected_records is null or count(*) < r.expected_records`,
+      `with a as (select centre_id, shift, count(*)::int as received from attendance where cycle_id = $1 group by centre_id, shift),
+            r as (select centre_id, shift, expected_records from centre_reports where cycle_id = $1)
+       select centre_id, shift, coalesce(a.received, 0) as received, r.expected_records as expected
+         from a full join r using (centre_id, shift)
+        where r.expected_records is null or coalesce(a.received, 0) < r.expected_records`,
       [cycleId],
     );
     for (const a of att.rows) {

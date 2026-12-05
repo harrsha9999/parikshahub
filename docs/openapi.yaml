@@ -743,12 +743,13 @@ paths:
   /api/results/cycles/{cycleId}/departments/{code}/selections:
     get:
       tags: [results]
-      summary: "A department's selections in the live revision"
+      summary: "A department's selections in the live revision, or in ?revision=N"
       description: "Who: operator, expert, helpdesk"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
         - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: query, required: false, schema: { type: integer } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }

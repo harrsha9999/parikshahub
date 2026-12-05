@@ -113,7 +113,7 @@ describe("scenario 14 (second half): departments notified, including one whose e
     const shifts: Record<string, { key: string }> = {};
     for (const s of [1, 2, 3]) shifts[String(s)] = { key: (await api("GET", `${SIM}/hub/answer-key?cycleId=${cycleId}&shift=${s}`)).body.key };
     await api("POST", `${E}/cycles/${cycleId}/synthetic-sheets/for`, { candidates: people.map((p) => ({ candidateId: p.id, shift: p.shift })), seed: 14 });
-    await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "provisional", reason: "key", shifts });
+    await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "revised", reason: "final key", shifts });
     const revisions = () => api<any>("GET", `${E}/cycles/${cycleId}/revisions`).then((r) => r.body);
     await waitFor(revisions, (r) => r.revisions[0]?.status === "normalised", "normalised", 120_000);
     const hook = (code: string) => `http://simulators:4000/department/${code}/webhook`;
