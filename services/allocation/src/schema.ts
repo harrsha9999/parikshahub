@@ -119,6 +119,10 @@ export const allocationRuns = pgTable(
     failureReason: text("failure_reason"),
     /** The run whose seats are the official allocation for the cycle. At most one per cycle. */
     active: boolean("active").notNull().default(false),
+    /** Set for runs started by an amendment: on success they replace the active allocation. */
+    activate: boolean("activate").notNull().default(false),
+    /** How many amendments this run replayed on top of the base allocation. */
+    amendments: integer("amendments").notNull().default(0),
   },
   (t) => [uniqueIndex("allocation_runs_one_active").on(t.cycleId).where(sql`${t.active}`)],
 );
@@ -157,6 +161,24 @@ export const admitCards = pgTable(
     index("admit_cards_queue_idx").on(t.cycleId, t.priority, t.status, t.seq),
     check("admit_cards_generated_has_pdf", sql`${t.status} <> 'generated' or ${t.pdfSha256} is not null`),
   ],
+);
+
+/**
+ * Numbered changes after the base allocation (a centre cancelled). Every run = base allocation over ALL centres +
+ * these amendments replayed in order, so re-running on the same data always gives the same result, while only the
+ * displaced candidates ever move.
+ */
+export const amendments = pgTable(
+  "amendments",
+  {
+    cycleId: text("cycle_id").notNull(),
+    number: integer("number").notNull(),
+    kind: text("kind", { enum: ["centre_cancelled"] }).notNull(),
+    centreId: text("centre_id").notNull(),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.cycleId, t.number] }), uniqueIndex("amendments_centre_once").on(t.cycleId, t.centreId)],
 );
 
 export const seatAssignments = pgTable(

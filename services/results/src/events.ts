@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { readApplicantRegistered } from "@ph/contracts";
 import { PermanentError, type Envelope } from "@ph/messaging";
 import { buildMerit } from "./merit.js";
 import { clockFor } from "./publish.js";
@@ -15,7 +16,7 @@ export const RESULT_INPUT_EVENTS = ["applicant.registered", "cycle.clock_set", "
 export async function handleEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
     case "applicant.registered": {
-      const d = z.object({ applicantId: z.uuid(), applicationNo: z.string(), dateOfBirth: z.iso.date() }).parse(message.data);
+      const d = readApplicantRegistered(message.version, message.data); // v1 or v2 (scenario 17)
       await tx.query(
         `insert into candidate_facts (candidate_id, cycle_id, application_no, date_of_birth) values ($1, $2, $3, $4)
          on conflict (candidate_id) do update set application_no = excluded.application_no, date_of_birth = excluded.date_of_birth`,

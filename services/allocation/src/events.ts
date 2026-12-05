@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { causedBy, PermanentError, type Envelope } from "@ph/messaging";
+import { readApplicantRegistered, type ApplicantRegistered } from "@ph/contracts";
 import { reissueCard } from "./cards.js";
 
 /**
@@ -12,16 +13,6 @@ import { reissueCard } from "./cards.js";
  *  - fields are only overwritten by an event at least as new as what we hold (aggregateVersion), so a late, older
  *    event can never undo a newer one.
  */
-const registeredV1 = z.object({
-  applicantId: z.uuid(),
-  applicationNo: z.string(),
-  // Added later without a version bump: optional, so events written before it was added still parse.
-  fullName: z.string().optional(),
-  districtPrefs: z.array(z.string()).length(3),
-  needsGroundFloor: z.boolean(),
-  needsScribe: z.boolean(),
-  appliedAt: z.iso.datetime(),
-});
 
 const feeSettledV1 = z.object({
   applicantId: z.uuid(),
@@ -39,9 +30,12 @@ export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settl
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
     case "applicant.registered": {
-      const parsed = registeredV1.safeParse(message.data);
-      if (!parsed.success) throw new PermanentError(`applicant.registered v${message.version}: ${parsed.error.message}`);
-      const d = parsed.data;
+      let d: ApplicantRegistered;
+      try {
+        d = readApplicantRegistered(message.version, message.data); // v1 or v2 (scenario 17)
+      } catch (err) {
+        throw new PermanentError(`applicant.registered v${message.version} unreadable: ${(err as Error).message}`);
+      }
       await tx.query(
         `insert into candidates (id, cycle_id, application_no, district_prefs, needs_ground_floor, needs_scribe,
                                  applied_at, source_version, full_name)

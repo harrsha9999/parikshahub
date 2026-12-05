@@ -225,6 +225,91 @@ export function allocate(centres: readonly CentreInput[], candidates: readonly C
   return { ok: true, assignments, outputHash: hashAssignments(assignments), stats };
 }
 
+/**
+ * An amendment: a centre is cancelled after allocation. Only its candidates move; everyone else keeps their exact
+ * seat. Each displaced candidate (accessibility needs first, then by shift, seat and id) gets the free seat closest to
+ * what they had: same district and shift, then same district other shifts, then their own district preferences,
+ * then any district with space (flagged as outside preferences). Pure and deterministic, so replaying the same
+ * amendments on the same base always gives the same result. If anyone cannot be seated, the amendment fails as a whole.
+ */
+export function moveDisplaced(
+  centres: readonly CentreInput[],
+  current: readonly Assignment[],
+  cancelledCentreId: string,
+  candidates: ReadonlyMap<string, CandidateInput>,
+): Assignment[] {
+  const byId = new Map(centres.map((c) => [c.id, c]));
+  const cancelled = byId.get(cancelledCentreId);
+  if (!cancelled) throw new Error(`unknown centre ${cancelledCentreId}`);
+  const displaced = current.filter((a) => a.centreId === cancelledCentreId);
+  const staying = current.filter((a) => a.centreId !== cancelledCentreId);
+
+  // Free seats per centre and shift, by kind, in seat order.
+  const taken = new Set(staying.map((a) => `${a.centreId}|${a.shift}|${a.seatNo}`));
+  type Free = { scribe: number[]; ground: number[]; upper: number[] };
+  const free = new Map<string, Free>();
+  for (const c of centres) {
+    if (c.id === cancelledCentreId) continue;
+    for (const shift of SHIFTS) {
+      const f: Free = { scribe: [], ground: [], upper: [] };
+      for (let n = 1; n <= c.capacity; n++) {
+        if (taken.has(`${c.id}|${shift}|${n}`)) continue;
+        if (n <= c.scribeSeats) f.scribe.push(n);
+        else if (n <= c.scribeSeats + c.groundFloorSeats) f.ground.push(n);
+        else f.upper.push(n);
+      }
+      free.set(`${c.id}|${shift}`, f);
+    }
+  }
+  const countFor = (f: Free, kind: SeatKind) =>
+    kind === "scribe" ? f.scribe.length : kind === "ground" ? f.scribe.length + f.ground.length : f.scribe.length + f.ground.length + f.upper.length;
+  const take = (f: Free, kind: SeatKind) => {
+    const order: Array<keyof Free> = kind === "scribe" ? ["scribe"] : kind === "ground" ? ["ground", "scribe"] : ["upper", "ground", "scribe"];
+    for (const bucket of order) {
+      const n = f[bucket].shift();
+      if (n !== undefined) return { seatNo: n, groundFloor: bucket !== "upper", scribeRoom: bucket === "scribe" };
+    }
+    return null;
+  };
+  const centresIn = (district: string) => centres.filter((c) => c.districtCode === district && c.id !== cancelledCentreId).sort((a, b) => byString(a.id, b.id));
+  const districts = [...new Set(centres.map((c) => c.districtCode))].sort(byString);
+
+  const order = (a: Assignment) => (a.needsScribe || a.needsGroundFloor ? 0 : 1);
+  const queue = [...displaced].sort((a, b) => order(a) - order(b) || a.shift - b.shift || a.seatNo - b.seatNo || byString(a.candidateId, b.candidateId));
+  const moved: Assignment[] = [];
+  for (const old of queue) {
+    const cand = candidates.get(old.candidateId);
+    const kind: SeatKind = old.needsScribe ? "scribe" : old.needsGroundFloor ? "ground" : "any";
+    const prefs = cand?.districtPrefs ?? [];
+    const attempts: Array<{ district: string; shifts: readonly Shift[] }> = [
+      { district: cancelled.districtCode, shifts: [old.shift] },
+      { district: cancelled.districtCode, shifts: SHIFTS.filter((s) => s !== old.shift) },
+      ...prefs.map((d) => ({ district: d, shifts: [old.shift, ...SHIFTS.filter((s) => s !== old.shift)] as Shift[] })),
+      ...districts.map((d) => ({ district: d, shifts: [old.shift, ...SHIFTS.filter((s) => s !== old.shift)] as Shift[] })),
+    ];
+    let placed: Assignment | null = null;
+    for (const attempt of attempts) {
+      if (placed) break;
+      for (const shift of attempt.shifts) {
+        let best: { c: CentreInput; f: Free; n: number } | null = null;
+        for (const c of centresIn(attempt.district)) {
+          const f = free.get(`${c.id}|${shift}`)!;
+          const n = countFor(f, kind);
+          if (n > 0 && (!best || n > best.n)) best = { c, f, n };
+        }
+        if (!best) continue;
+        const seat = take(best.f, kind)!;
+        const rank = prefs.indexOf(best.c.districtCode);
+        placed = { ...old, centreId: best.c.id, shift, ...seat, prefRank: (rank >= 0 ? rank + 1 : 0) as Assignment["prefRank"] };
+        break;
+      }
+    }
+    if (!placed) throw new Error(`no suitable free seat for candidate ${old.candidateId} after cancelling ${cancelledCentreId}`);
+    moved.push(placed);
+  }
+  return [...staying, ...moved];
+}
+
 /** Fingerprint of a result: the same assignments give the same hash, whatever order they are listed in. */
 export function hashAssignments(assignments: readonly Assignment[]): string {
   const lines = assignments

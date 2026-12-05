@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { inTransaction, publishEvent, type Cause } from "@ph/messaging";
+import { writeApplicantRegistered } from "@ph/contracts";
+import { config } from "./config.js";
 import { clockFor } from "./cycles.js";
 
 export const applicationSchema = z.object({
@@ -50,24 +52,24 @@ export async function registerApplicant(pool: Pool, cycleId: string, input: Appl
       ],
     );
 
+    // Version 1 or 2 of the event, by setting: old and new producers can run side by side (scenario 17).
+    const event = writeApplicantRegistered(
+      {
+        applicantId: id,
+        applicationNo,
+        fullName: input.fullName,
+        phone: input.phone,
+        dateOfBirth: input.dateOfBirth,
+        districtPrefs: input.districtPrefs,
+        needsGroundFloor: input.needsGroundFloor,
+        needsScribe: input.needsScribe,
+        appliedAt: now.toISOString(),
+      },
+      config.applicantEventVersion,
+    );
     await publishEvent(
       tx,
-      {
-        type: "applicant.registered",
-        cycleId,
-        aggregateId: id,
-        aggregateVersion: 1,
-        data: {
-          applicantId: id,
-          applicationNo,
-          fullName: input.fullName,
-          dateOfBirth: input.dateOfBirth,
-          districtPrefs: input.districtPrefs,
-          needsGroundFloor: input.needsGroundFloor,
-          needsScribe: input.needsScribe,
-          appliedAt: now.toISOString(),
-        },
-      },
+      { type: "applicant.registered", version: event.version, cycleId, aggregateId: id, aggregateVersion: 1, data: event.data },
       cause,
       clock,
     );

@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { log, publishEvent, type Cause } from "@ph/messaging";
 import type { Clock } from "@ph/clock";
-import { allocate, type Assignment, type CandidateInput, type CentreInput } from "./algorithm.js";
+import { allocate, hashAssignments, moveDisplaced, type Assignment, type CandidateInput, type CentreInput } from "./algorithm.js";
+import { reissueCard } from "./cards.js";
 
 /**
  * Executes one allocation run inside the caller's transaction (the consumer's transaction, so the inbox record,
@@ -10,8 +11,8 @@ import { allocate, type Assignment, type CandidateInput, type CentreInput } from
  * leaves nothing behind; the job is redelivered and the run is done again from the start.
  */
 export async function executeRun(tx: PoolClient, runId: string, cause: Cause, clock: Clock): Promise<void> {
-  const run = await tx.query<{ cycle_id: string; status: string }>(
-    `select cycle_id, status from allocation_runs where id = $1 for update`,
+  const run = await tx.query<{ cycle_id: string; status: string; activate: boolean }>(
+    `select cycle_id, status, activate from allocation_runs where id = $1 for update`,
     [runId],
   );
   const row = run.rows[0];
@@ -20,9 +21,22 @@ export async function executeRun(tx: PoolClient, runId: string, cause: Cause, cl
   const cycleId = row.cycle_id;
   const started = Date.now();
 
-  const { centres, candidates, inputHash } = await loadSnapshot(tx, cycleId);
+  const { centres, candidates, inputHash, amendments } = await loadSnapshot(tx, cycleId);
   const loadedMs = Date.now() - started;
-  const result = allocate(centres, candidates);
+  let result = allocate(centres, candidates);
+  // Replay amendments in order: only displaced candidates move; everyone else keeps their exact seat.
+  if (result.ok && amendments.length > 0) {
+    try {
+      const byCandidate = new Map(candidates.map((c) => [c.id, c]));
+      let assignments = result.assignments;
+      for (const a of amendments) assignments = moveDisplaced(centres, assignments, a.centre_id, byCandidate);
+      const stats = { ...result.stats, byPrefRank: { "0": 0, "1": 0, "2": 0, "3": 0 } as typeof result.stats.byPrefRank };
+      for (const a of assignments) stats.byPrefRank[String(a.prefRank) as "0"]++;
+      result = { ok: true, assignments, outputHash: hashAssignments(assignments), stats };
+    } catch (err) {
+      result = { ok: false, reason: (err as Error).message, unplaced: [] };
+    }
+  }
   const allocatedMs = Date.now() - started - loadedMs;
 
   if (!result.ok) {
@@ -38,15 +52,47 @@ export async function executeRun(tx: PoolClient, runId: string, cause: Cause, cl
   await writeAssignments(tx, runId, result.assignments);
   const writtenMs = Date.now() - started - loadedMs - allocatedMs;
 
-  // The first successful run of a cycle becomes the official allocation; later runs are kept for comparison.
-  const active = await tx.query(`select 1 from allocation_runs where cycle_id = $1 and active`, [cycleId]);
-  const makeActive = active.rowCount === 0;
+  // The first successful run of a cycle becomes the official allocation; a run started by an amendment replaces
+  // it; any other run is kept for comparison (it must produce the same hash for the same input).
+  const active = await tx.query<{ id: string }>(`select id from allocation_runs where cycle_id = $1 and active`, [cycleId]);
+  const previousActive = active.rows[0]?.id ?? null;
+  const makeActive = previousActive === null || row.activate;
   const stats = { ...result.stats, timingsMs: { load: loadedMs, allocate: allocatedMs, write: writtenMs } };
+  if (makeActive && previousActive) await tx.query(`update allocation_runs set active = false where id = $1`, [previousActive]);
   await tx.query(
     `update allocation_runs set status = 'completed', completed_at = $2, input_hash = $3, output_hash = $4,
-            stats = $5, active = $6 where id = $1`,
-    [runId, clock.now(), inputHash, result.outputHash, JSON.stringify(stats), makeActive],
+            stats = $5, active = $6, amendments = $7 where id = $1`,
+    [runId, clock.now(), inputHash, result.outputHash, JSON.stringify(stats), makeActive, amendments.length],
   );
+
+  // An amendment changed seats: reissue those candidates' admit cards (urgent; the old ones become invalid) and
+  // announce who moved, so each is told once.
+  if (makeActive && previousActive && row.activate) {
+    const moved = await tx.query<{ candidate_id: string; centre_id: string; shift: number; seat_no: number }>(
+      `select n.candidate_id, n.centre_id, n.shift, n.seat_no
+         from seat_assignments n join seat_assignments o on o.run_id = $2 and o.candidate_id = n.candidate_id
+        where n.run_id = $1 and (n.centre_id <> o.centre_id or n.shift <> o.shift or n.seat_no <> o.seat_no)`,
+      [runId, previousActive],
+    );
+    const last = amendments[amendments.length - 1]!;
+    for (const m of moved.rows) {
+      await reissueCard(tx, m.candidate_id, `centre ${last.centre_id} cancelled (amendment ${last.number})`,
+        { runId, centreId: m.centre_id, shift: m.shift, seatNo: m.seat_no }, cause, clock);
+    }
+    const centre = await tx.query<{ name: string }>(`select name from centres where id = $1`, [last.centre_id]);
+    await publishEvent(
+      tx,
+      {
+        type: "allocation.candidates_moved",
+        cycleId,
+        aggregateId: `${cycleId}:a${last.number}`,
+        data: { cycleId, amendment: last.number, centreId: last.centre_id, centreName: centre.rows[0]?.name ?? last.centre_id, candidateIds: moved.rows.map((m) => m.candidate_id) },
+      },
+      cause,
+      clock,
+    );
+    log.info({ cycleId, amendment: last.number, moved: moved.rowCount }, "amendment applied: displaced candidates moved and their cards reissued");
+  }
 
   await publishEvent(
     tx,
@@ -74,10 +120,17 @@ async function loadSnapshot(tx: PoolClient, cycleId: string) {
     ground_floor_seats: number;
     scribe_seats: number;
   }>(
+    // ALL centres, cancelled ones included: the base allocation never changes; cancellations are amendments.
     `select id, district_code, capacity, ground_floor_seats, scribe_seats
-       from centres where cycle_id = $1 and cancelled_at is null order by id`,
+       from centres where cycle_id = $1 order by id`,
     [cycleId],
   );
+  const amendments = (
+    await tx.query<{ number: number; centre_id: string }>(
+      `select number, centre_id from amendments where cycle_id = $1 order by number`,
+      [cycleId],
+    )
+  ).rows;
   const centres: CentreInput[] = centreRows.rows.map((c) => ({
     id: c.id,
     districtCode: c.district_code,
@@ -121,7 +174,9 @@ async function loadSnapshot(tx: PoolClient, cycleId: string) {
     if (page.rows.length < 50000) break;
     after = page.rows[page.rows.length - 1]!.id;
   }
-  return { centres, candidates, inputHash: hash.digest("hex") };
+  // The amendments are part of the input: same base data + same amendments = same result.
+  for (const a of amendments) hash.update(`A|${a.number}|${a.centre_id}\n`);
+  return { centres, candidates, amendments, inputHash: hash.digest("hex") };
 }
 
 /** Bulk insert: arrays turned into rows by Postgres' unnest, 20,000 seats per statement. */

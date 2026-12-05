@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { allocate, hashAssignments, type CandidateInput, type CentreInput } from "./algorithm.js";
+import { allocate, hashAssignments, moveDisplaced, type CandidateInput, type CentreInput } from "./algorithm.js";
 
 /**
  * Property-based tests: fast-check generates hundreds of random worlds (centres, capacities, special seats,
@@ -119,6 +119,39 @@ describe("allocation algorithm (property-based)", () => {
     const rank = new Map(result.assignments.map((a) => [a.candidateId, a.prefRank]));
     expect([0, 1, 2].map((i) => rank.get(people[i]!.id))).toEqual([1, 1, 1]);
     expect(rank.get(people[3]!.id)).toBe(2);
+  });
+
+  it("cancelling a centre moves only its candidates, to valid free seats, the same way every time", () => {
+    fc.assert(
+      fc.property(centresArb, candidatesArb, fc.nat(), (centres, candidates, pick) => {
+        if (centres.length < 2) return;
+        const base = allocate(centres, candidates);
+        if (!base.ok) return;
+        const cancelled = centres[pick % centres.length]!.id;
+        const byCandidate = new Map(candidates.map((c) => [c.id, c]));
+        let after: ReturnType<typeof moveDisplaced>;
+        try {
+          after = moveDisplaced(centres, base.assignments, cancelled, byCandidate);
+        } catch {
+          return; // no room left anywhere: the amendment is refused as a whole (nothing half-moved)
+        }
+        expect(moveDisplaced(centres, base.assignments, cancelled, byCandidate)).toEqual(after); // deterministic
+        const before = new Map(base.assignments.map((a) => [a.candidateId, a]));
+        expect(after).toHaveLength(base.assignments.length);
+        const byId = new Map(centres.map((c) => [c.id, c]));
+        for (const a of after) {
+          const old = before.get(a.candidateId)!;
+          if (old.centreId !== cancelled) expect(a).toEqual(old); // nobody else is disturbed
+          expect(a.centreId).not.toBe(cancelled);
+          const c = byId.get(a.centreId)!;
+          expect(a.seatNo).toBeLessThanOrEqual(c.capacity);
+          if (a.needsScribe) expect(a.scribeRoom).toBe(true);
+          if (a.needsGroundFloor) expect(a.groundFloor).toBe(true);
+        }
+        expect(new Set(after.map((a) => `${a.centreId}|${a.shift}|${a.seatNo}`)).size).toBe(after.length);
+      }),
+      { numRuns: 300 },
+    );
   });
 
   it("the hash ignores list order but changes when any seat changes", () => {

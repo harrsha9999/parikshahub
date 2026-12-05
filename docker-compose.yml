@@ -129,6 +129,7 @@ services:
       SERVICE_NAME: simulators
       GATEWAY_CALLBACK_URL: http://registration:3000/payments/gateway-callback
       EVALUATION_URL: http://evaluation:3000
+      NOTIFICATION_URL: http://notification:3000
       GATEWAY_SECRET: ${GATEWAY_SECRET:-local-gateway-secret}
     ports:
       - "127.0.0.1:4000:4000"
@@ -383,6 +384,92 @@ services:
     depends_on:
       public-read: { condition: service_healthy }
 
+  # ---- Notification service: candidates (SMS, WhatsApp) and departments (signed webhooks + feed) --------------
+
+  notification:
+    <<: *node
+    command: ["node", "services/notification/dist/main.js"]
+    environment: &notification-env
+      PORT: "3000"
+      SERVICE_NAME: notification
+      DATABASE_URL: postgres://notification:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/notification
+      AMQP_URL: *amqp-url
+      REDIS_URL: redis://redis:6379
+      RESULTS_URL: http://results:3000
+      SMS_URL: http://simulators:4000/sms
+      WHATSAPP_URL: http://simulators:4000/whatsapp
+      WEBHOOK_SIGNING_SEED: ${WEBHOOK_SIGNING_SEED:-6c6f63616c2d6f6e6c792d776562686f6f6b2d7369676e696e672d736565642d31}
+      # Demo timings (production: 60000, 300000, 60000): short enough that tests do not wait minutes.
+      SMS_RECEIPT_TIMEOUT_MS: ${SMS_RECEIPT_TIMEOUT_MS:-15000}
+      WHATSAPP_RECEIPT_TIMEOUT_MS: ${WHATSAPP_RECEIPT_TIMEOUT_MS:-60000}
+      WEBHOOK_FIRST_RETRY_MS: ${WEBHOOK_FIRST_RETRY_MS:-3000}
+    ports:
+      - "127.0.0.1:3006:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  notification-events:
+    <<: *node
+    command: ["node", "services/notification/dist/worker.js"]
+    environment: { <<: *notification-env, SERVICE_NAME: notification-events, WORKER: events }
+    depends_on: { notification: { condition: service_healthy } }
+
+  # Two SMS senders: they share the vendor's 100/s through Redis.
+  sms-sender:
+    <<: *node
+    command: ["node", "services/notification/dist/worker.js"]
+    deploy:
+      replicas: 2
+    environment: { <<: *notification-env, SERVICE_NAME: sms-sender, WORKER: sms }
+    depends_on: { notification: { condition: service_healthy }, redis: { condition: service_healthy } }
+
+  whatsapp-sender:
+    <<: *node
+    command: ["node", "services/notification/dist/worker.js"]
+    environment: { <<: *notification-env, SERVICE_NAME: whatsapp-sender, WORKER: whatsapp }
+    depends_on: { notification: { condition: service_healthy }, redis: { condition: service_healthy } }
+
+  notification-sweeper:
+    <<: *node
+    command: ["node", "services/notification/dist/worker.js"]
+    environment: { <<: *notification-env, SERVICE_NAME: notification-sweeper, WORKER: sweeper }
+    depends_on: { notification: { condition: service_healthy } }
+
+  webhook-dispatcher:
+    <<: *node
+    command: ["node", "services/notification/dist/worker.js"]
+    environment: { <<: *notification-env, SERVICE_NAME: webhook-dispatcher, WORKER: dispatcher }
+    depends_on: { notification: { condition: service_healthy } }
+
+  # ---- Event versioning (scenario 17): a second registration instance writing applicant.registered v2 ------------
+  # It shares registration's database (same service, newer version) and runs side by side with the v1 instance.
+  registration-v2:
+    <<: *node
+    command: ["node", "services/registration/dist/main.js"]
+    environment:
+      <<: *registration-env
+      SERVICE_NAME: registration-v2
+      APPLICANT_EVENT_VERSION: "2"
+    ports:
+      - "127.0.0.1:3011:3000"
+    healthcheck: *node-health
+    depends_on:
+      registration: { condition: service_healthy }
+
+  # ---- ops: one report of all ten invariants, plus queue and dead-letter depths (owns no data) ------------------
+  ops:
+    <<: *node
+    command: ["node", "services/ops/dist/main.js"]
+    environment:
+      PORT: "3000"
+      SERVICE_NAME: ops
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-local-rabbit-pw}
+    ports:
+      - "127.0.0.1:3007:3000"
+    healthcheck: *node-health
+
   # ---- Public entry point ----------------------------------------------------------------------------------------
 
   # Caddy: routes /api/<service>/* to each service, serves the public QR check, and on a server obtains HTTPS
@@ -417,7 +504,7 @@ services:
     build:
       context: .
       target: test
-    environment:
+    environment: &tools-env
       DATABASE_ADMIN_URL: postgres://admin:${POSTGRES_PASSWORD:-local-admin-pw}@postgres:5432/postgres
       AMQP_URL: amqp://parikshahub:${RABBITMQ_PASSWORD:-local-rabbit-pw}@rabbitmq:5672
       LOG_LEVEL: warn
@@ -426,6 +513,9 @@ services:
       EVALUATION_URL: http://evaluation:3000
       RESULTS_URL: http://results:3000
       PUBLIC_READ_URL: http://public-read:3000
+      NOTIFICATION_URL: http://notification:3000
+      REGISTRATION_V2_URL: http://registration-v2:3000
+      OPS_URL: http://ops:3000
       SIMULATORS_URL: http://simulators:4000
       DOCKER_SOCKET: /var/run/docker.sock
     # Lets scenario tests kill and restart a worker container (scenario 4). Test-only: this service never runs
@@ -444,6 +534,27 @@ services:
       evaluation: { condition: service_healthy }
       evaluation-ingest: { condition: service_started }
       scorer: { condition: service_started }
+
+  # The scenario runner: docker compose run --rm scenario <number...|all|list> [--seed N]
+  scenario:
+    profiles: [tools]
+    image: parikshahub/tests:local
+    build:
+      context: .
+      target: test
+    entrypoint: ["node", "scenarios/run.mjs"]
+    environment: *tools-env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      ops: { condition: service_healthy }
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      evaluation: { condition: service_healthy }
+      results: { condition: service_healthy }
+      notification: { condition: service_healthy }
+      public-read: { condition: service_healthy }
+      simulators: { condition: service_healthy }
 
 volumes:
   pgdata:

@@ -11,4 +11,6 @@ export const config = {
   /** An open order with no verdict for this long is checked with the gateway's status query. */
   reconcileAfterMs: Number(process.env.RECONCILE_AFTER_MS ?? 60_000),
   reconcileIntervalMs: Number(process.env.RECONCILE_INTERVAL_MS ?? 5_000),
+  /** Which version of applicant.registered this instance writes (1 or 2). Consumers read both. */
+  applicantEventVersion: (Number(process.env.APPLICANT_EVENT_VERSION ?? 1) === 2 ? 2 : 1) as 1 | 2,
 };

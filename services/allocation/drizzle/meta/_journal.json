@@ -15,6 +15,13 @@
       "when": 1796456401169,
       "tag": "0001_watery_cobalt_man",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796464050080,
+      "tag": "0002_gorgeous_molten_man",
+      "breakpoints": true
     }
   ]
 }

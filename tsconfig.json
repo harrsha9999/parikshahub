@@ -30,6 +30,12 @@
     },
     {
       "path": "services/public-read"
+    },
+    {
+      "path": "services/notification"
+    },
+    {
+      "path": "services/ops"
     }
   ]
 }

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@ph/clock": "0.0.0",
+    "@ph/contracts": "0.0.0",
     "@ph/messaging": "0.0.0",
     "drizzle-orm": "0.45.4",
     "express": "5.3.0",

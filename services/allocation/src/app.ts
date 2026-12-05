@@ -87,6 +87,40 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
     res.status(202).json({ runId, status: "queued" });
   });
 
+  /**
+   * A centre cancels (e.g. three days before the exam). Recorded as a numbered amendment; a run replaying the base
+   * allocation plus every amendment moves only its candidates, then replaces the active allocation, reissues their
+   * admit cards (the old ones become invalid) and announces who moved, so each is notified once.
+   */
+  app.post("/cycles/:cycleId/centres/:centreId/cancel", async (req, res) => {
+    const { reason } = z.object({ reason: z.string().min(5).max(500) }).parse(req.body);
+    const cycleId = req.params.cycleId as string;
+    const centreId = req.params.centreId as string;
+    const result = await inTransaction(pool, async (tx) => {
+      await tx.query(`select pg_advisory_xact_lock(hashtext('amend:' || $1))`, [cycleId]);
+      const c = await tx.query<{ cancelled_at: Date | null }>(`select cancelled_at from centres where id = $1 and cycle_id = $2 for update`, [centreId, cycleId]);
+      if (!c.rows[0]) throw new NotFound("no such centre in this cycle");
+      if (c.rows[0].cancelled_at) return { already: true };
+      const active = await tx.query(`select 1 from allocation_runs where cycle_id = $1 and active`, [cycleId]);
+      if (!active.rowCount) throw new NotFound("this cycle has no allocation yet; just leave the centre out");
+      await tx.query(`update centres set cancelled_at = $2 where id = $1`, [centreId, systemClock.now()]);
+      const n = await tx.query<{ n: number }>(`select coalesce(max(number), 0) + 1 as n from amendments where cycle_id = $1`, [cycleId]);
+      const number = n.rows[0]!.n;
+      await tx.query(
+        `insert into amendments (cycle_id, number, kind, centre_id, reason, created_at) values ($1, $2, 'centre_cancelled', $3, $4, $5)`,
+        [cycleId, number, centreId, reason, systemClock.now()],
+      );
+      const runId = randomUUID();
+      await tx.query(
+        `insert into allocation_runs (id, cycle_id, status, requested_at, activate) values ($1, $2, 'queued', $3, true)`,
+        [runId, cycleId, systemClock.now()],
+      );
+      await sendJob(tx, QUEUES.runs, { type: "allocation.run_requested", cycleId, aggregateId: runId, data: { runId } }, causeOf(req), systemClock);
+      return { amendment: number, runId };
+    });
+    res.status(202).json(result);
+  });
+
   app.get("/allocation-runs/:runId", async (req, res) => {
     const { rows } = await pool.query(
       `select id, cycle_id, status, active, requested_at, completed_at, input_hash, output_hash, stats, failure_reason
