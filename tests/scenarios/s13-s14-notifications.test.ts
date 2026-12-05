@@ -55,8 +55,6 @@ describe("scenario 13: SMS limited to 100/s, 2% silently dropped, the rest reach
     );
     await api("PUT", `${SIM}/sms/_faults`, { ratePerSecond: 100, dropRate: 0.02, receiptDelayMs: 200 });
     await api("POST", `${SIM}/sms/_reset-stats`);
-    const smsBefore = (await api("GET", `${SIM}/sms/_stats`)).body;
-    const waBefore = (await api("GET", `${SIM}/whatsapp/_stats`)).body;
 
     const key = `s13:${cycleId}`;
     const camp = await api("POST", `${N}/cycles/${cycleId}/campaigns`, { key, text: "ParikshaHub: your result is out.", windowSeconds: 20 });
@@ -73,11 +71,15 @@ describe("scenario 13: SMS limited to 100/s, 2% silently dropped, the rest reach
       () => api("GET", `${N}/cycles/${cycleId}/notifications/summary?key=${key}`).then((r) => r.body),
       (s) => s.delivered === COUNT, "everyone reached", 240_000,
     );
-    const sms = (await api("GET", `${SIM}/sms/_stats`)).body;
-    const wa = (await api("GET", `${SIM}/whatsapp/_stats`)).body;
-    const smsSent = sms.accepted - smsBefore.accepted;
-    const dropped = sms.droppedSilently - smsBefore.droppedSilently;
-    const waSent = wa.accepted - waBefore.accepted;
+    // Count exactly this campaign's messages at each vendor (by our references), not the vendors' global counters:
+    // other cycles' late fallbacks can reach the vendor during this window.
+    const ids = (await notif.query(`select id from notifications where cycle_id = $1 and key = $2`, [cycleId, key])).rows.map((r) => r.id as string);
+    expect(ids).toHaveLength(COUNT);
+    const sms = (await api("POST", `${SIM}/sms/_stats`, { refs: ids.map((id) => `${id}:sms`) })).body;
+    const wa = (await api("POST", `${SIM}/whatsapp/_stats`, { refs: ids.map((id) => `${id}:whatsapp`) })).body;
+    const smsSent = sms.accepted;
+    const dropped = sms.droppedSilently;
+    const waSent = wa.accepted;
     console.log(`scenario 13: ${smsSent} SMS (${dropped} silently dropped), ${waSent} WhatsApp; max ${sms.maxPerSecondSeen}/s; summary ${JSON.stringify(done)}`);
 
     expect(sms.maxPerSecondSeen).toBeLessThanOrEqual(100);

@@ -73,24 +73,32 @@ export function smsRouter(receiptUrl: string): Router {
     faults = { ...SMS_DEFAULTS, ...(req.body as Partial<SmsFaults>) };
     res.json(faults);
   });
+  // GET counts everything (or a ref prefix); POST { refs } counts exactly one campaign's messages, so traffic from
+  // other cycles at the same time (late fallbacks, say) cannot leak into a test's numbers.
   router.get("/_stats", (req, res) => {
     const prefix = (req.query.refPrefix as string | undefined) ?? "";
-    const mine = sent.filter((s) => s.ref.startsWith(prefix));
+    res.json(smsStats(sent.filter((s) => s.ref.startsWith(prefix))));
+  });
+  router.post("/_stats", (req, res) => {
+    const refs = new Set((req.body as { refs?: string[] }).refs ?? []);
+    res.json(smsStats(sent.filter((s) => refs.has(s.ref))));
+  });
+  function smsStats(mine: typeof sent) {
     const perPhone = new Map<string, number>();
     const perRef = new Map<string, number>();
     for (const s of mine) {
       perPhone.set(s.to, (perPhone.get(s.to) ?? 0) + 1);
       perRef.set(s.ref, (perRef.get(s.ref) ?? 0) + 1);
     }
-    res.json({
+    return {
       accepted: mine.length,
       droppedSilently: mine.filter((s) => s.dropped).length,
       duplicateRefs: [...perRef.values()].filter((n) => n > 1).length,
       maxPerSecondSeen,
       rejectedOverLimit,
       phones: perPhone.size,
-    });
-  });
+    };
+  }
   router.post("/_reset-stats", (_req, res) => {
     maxPerSecondSeen = 0;
     rejectedOverLimit = 0;
@@ -123,12 +131,18 @@ export function whatsappRouter(receiptUrl: string): Router {
     faults = { ...WA_DEFAULTS, ...(req.body as Partial<WhatsAppFaults>) };
     res.json(faults);
   });
-  router.get("/_stats", (req, res) => {
-    const prefix = (req.query.refPrefix as string | undefined) ?? "";
-    const mine = sent.filter((s) => s.ref.startsWith(prefix));
+  const waStats = (mine: typeof sent) => {
     const perRef = new Map<string, number>();
     for (const s of mine) perRef.set(s.ref, (perRef.get(s.ref) ?? 0) + 1);
-    res.json({ accepted: mine.length, duplicateRefs: [...perRef.values()].filter((n) => n > 1).length });
+    return { accepted: mine.length, duplicateRefs: [...perRef.values()].filter((n) => n > 1).length };
+  };
+  router.get("/_stats", (req, res) => {
+    const prefix = (req.query.refPrefix as string | undefined) ?? "";
+    res.json(waStats(sent.filter((s) => s.ref.startsWith(prefix))));
+  });
+  router.post("/_stats", (req, res) => {
+    const refs = new Set((req.body as { refs?: string[] }).refs ?? []);
+    res.json(waStats(sent.filter((s) => refs.has(s.ref))));
   });
   return router;
 }
