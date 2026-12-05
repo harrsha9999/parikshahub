@@ -12,8 +12,9 @@ WORKDIR /app
 COPY . .
 RUN npm ci --no-audit --no-fund
 
-# Compile all TypeScript into JavaScript (each package's dist/ folder).
-RUN npm run build
+# Compile all TypeScript into JavaScript (each package's dist/ folder), and build the web app (Vite) into
+# apps/web/dist, before the build tools are pruned away.
+RUN npm run build && npm run build --workspace @ph/web
 
 # Drop dev-only packages so the final image carries only what runs in production.
 RUN npm prune --omit=dev
@@ -36,3 +37,8 @@ CMD ["node", "--version"]
 FROM build AS test
 RUN npm ci --no-audit --no-fund
 CMD ["npx", "vitest", "run"]
+
+# ---- Stage for the public entry point: Caddy with the web app built in ----------------------------------------
+FROM caddy:2.11.9-alpine AS edge
+COPY infra/caddy/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/apps/web/dist /srv

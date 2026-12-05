@@ -475,16 +475,16 @@ services:
   # Caddy: routes /api/<service>/* to each service, serves the public QR check, and on a server obtains HTTPS
   # certificates automatically (SITE_ADDRESS = the public host name). Locally: http://localhost:8080
   caddy:
-    image: caddy:2.11.9-alpine
+    image: parikshahub/edge:local
+    build:
+      context: .
+      target: edge
     restart: unless-stopped
     ports:
       - "${HTTP_PORT:-8080}:80"
       - "${HTTPS_PORT:-8443}:443"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
-      OPERATOR_USER: ${OPERATOR_USER:-operator}
-      # bcrypt hash; the default is for the local password "local-operator-pw" ($$ is a literal $ in Compose)
-      OPERATOR_PASSWORD_HASH: ${OPERATOR_PASSWORD_HASH:-$$2a$$14$$tdnz3q0B.m9IFr450kAGdeBzHnpWxefR96A9yoOzL9u5IkoolTFWK}
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
@@ -496,7 +496,45 @@ services:
       evaluation: { condition: service_started }
       simulators: { condition: service_started }
 
+  # ---- Demo data: runs once with `docker compose up`, does nothing if the demo cycle already exists ------------
+  seed:
+    image: parikshahub/app:local
+    pull_policy: never
+    command: ["node", "scenarios/seed-demo.mjs"]
+    restart: "no"
+    environment:
+      SERVICE_NAME: seed
+    depends_on:
+      registration: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      evaluation: { condition: service_healthy }
+      results: { condition: service_healthy }
+      public-read: { condition: service_healthy }
+      notification: { condition: service_healthy }
+      simulators: { condition: service_healthy }
+      allocator: { condition: service_started }
+      allocation-events: { condition: service_started }
+      card-worker-bulk: { condition: service_started }
+      scorer: { condition: service_started }
+      evaluation-coordinator: { condition: service_started }
+      results-events: { condition: service_started }
+      results-publisher: { condition: service_started }
+      public-read-projector: { condition: service_started }
+
   # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
+
+  # Load test of result lookups: docker compose run --rm load (numbers in load/results/summary.txt)
+  load:
+    profiles: [tools]
+    image: grafana/k6:2.4.0
+    command: ["run", "/load/results-lookup.js"]
+    environment:
+      BASE: http://caddy:80
+      CYCLE: ${LOAD_CYCLE:-demo-2027}
+    volumes:
+      - ./load:/load
+    depends_on:
+      caddy: { condition: service_started }
 
   # The full automated test suite, against the real data stores above.
   tests:

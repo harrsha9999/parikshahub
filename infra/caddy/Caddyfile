@@ -1,72 +1,161 @@
-# Caddy: the single public entry point. Locally it listens on http://localhost:8080; on the server SITE_ADDRESS is
-# the public host name and Caddy obtains and renews an HTTPS certificate for it automatically.
+# Caddy: the single public entry point. Locally http://localhost:8080; on a server SITE_ADDRESS is the public
+# host name and Caddy obtains and renews its HTTPS certificate automatically.
 #
-# Routes (the prefix is stripped before forwarding):
-#   /api/registration/*  -> registration     /api/allocation/*  -> allocation
-#   /api/evaluation/*    -> evaluation       /sim/*             -> simulators (fault switches)
-#   /verify/*, /admit-cards/public-key        -> allocation (public QR check: anyone may scan a card)
-#
-# Until per-role logins land, everything except the public QR check sits behind an operator password
-# (HTTP basic auth). OPERATOR_PASSWORD_HASH is a bcrypt hash (caddy hash-password); the default below is for the
-# local password "local-operator-pw" only.
-
-(operator_auth) {
-	basic_auth {
-		{$OPERATOR_USER:operator} {$OPERATOR_PASSWORD_HASH:$2a$14$tdnz3q0B.m9IFr450kAGdeBzHnpWxefR96A9yoOzL9u5IkoolTFWK}
-	}
-}
+# Public (no login): the web app (/), result lookups (/results/*, application id + date of birth), admit card QR
+# checks (/verify/*), the keys departments and card checkers verify signatures with.
+# Staff APIs: one login per role (HTTP basic auth over HTTPS). These are DEMO logins, published in the README:
+# password = ph-<role>-demo. Only bcrypt hashes are stored here.
+#   operator   everything          finance    registration (payments, ledger, refunds)
+#   expert     evaluation + results (keys, objections, normalisation, publication)
+#   hub        sheet uploads        reviewer   the human review queue
+#   helpdesk   read-only (GET) on registration, allocation, evaluation, results
+#   department its selections feed
 
 {$SITE_ADDRESS::80} {
 	encode gzip
 
-	# Public: admit card QR verification.
+	# ---- public ----
 	handle /verify/* {
 		reverse_proxy allocation:3000
 	}
 	handle /admit-cards/public-key {
 		reverse_proxy allocation:3000
 	}
-	handle /health {
-		respond "ok" 200
+	handle /departments/public-key {
+		reverse_proxy notification:3000
 	}
-	# Public: result lookups (application id + date of birth), served by the read model.
 	handle /results/* {
 		reverse_proxy public-read:3000
 	}
-
-	handle_path /api/registration/* {
-		import operator_auth
+	# The payment gateway's callback must be reachable from outside; it is protected by the gateway's HMAC signature
+	# (a forged one gets 401), checked by registration over the raw bytes.
+	handle /gateway/callback {
+		rewrite * /payments/gateway-callback
 		reverse_proxy registration:3000
 	}
+	handle /health {
+		respond "ok" 200
+	}
+
+	# ---- staff APIs, by role ----
+	handle_path /api/ops/* {
+		basic_auth {
+			operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+		}
+		reverse_proxy ops:3000
+	}
+	handle_path /api/registration/* {
+		@read method GET HEAD
+		handle @read {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				finance $2a$14$8cvTmPN9ydsCKFIdInTGuuCRxu9EE5tet0E/P8W9Vt0yUxOudIRD.
+				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
+			}
+			reverse_proxy registration:3000
+		}
+		handle {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				finance $2a$14$8cvTmPN9ydsCKFIdInTGuuCRxu9EE5tet0E/P8W9Vt0yUxOudIRD.
+			}
+			reverse_proxy registration:3000
+		}
+	}
 	handle_path /api/allocation/* {
-		import operator_auth
-		reverse_proxy allocation:3000
+		@read method GET HEAD
+		handle @read {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
+			}
+			reverse_proxy allocation:3000
+		}
+		handle {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+			}
+			reverse_proxy allocation:3000
+		}
 	}
 	handle_path /api/evaluation/* {
-		import operator_auth
-		reverse_proxy evaluation:3000
+		handle /hubs/* {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				hub $2a$14$LPWvoy/CCBqcdeHaUci10u/MSChptItea3uhSwQNYk/Z00Hj29QgK
+			}
+			reverse_proxy evaluation:3000
+		}
+		@review path /review/* /cycles/*/review/*
+		handle @review {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				reviewer $2a$14$W5cL/gFK70.Cs4thcoeWjenQiGrL4Tb1d3gI..ixcbwLAKU5qKguG
+			}
+			reverse_proxy evaluation:3000
+		}
+		@read method GET HEAD
+		handle @read {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
+				reviewer $2a$14$W5cL/gFK70.Cs4thcoeWjenQiGrL4Tb1d3gI..ixcbwLAKU5qKguG
+				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
+			}
+			reverse_proxy evaluation:3000
+		}
+		handle {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
+			}
+			reverse_proxy evaluation:3000
+		}
 	}
 	handle_path /api/results/* {
-		import operator_auth
-		reverse_proxy results:3000
+		@read method GET HEAD
+		handle @read {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
+				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
+			}
+			reverse_proxy results:3000
+		}
+		handle {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
+			}
+			reverse_proxy results:3000
+		}
+	}
+	handle_path /api/notification/* {
+		handle /departments/* {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				department $2a$14$8pmckBPCFq.qgdm29.9sDu4HPxhCSaMhESPzID8UuO.gOqC60Vvwm
+			}
+			reverse_proxy notification:3000
+		}
+		handle {
+			basic_auth {
+				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+			}
+			reverse_proxy notification:3000
+		}
 	}
 	handle_path /sim/* {
-		import operator_auth
+		basic_auth {
+			operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+		}
 		reverse_proxy simulators:4000
 	}
 
-	# The web app replaces this page when it lands.
+	# ---- the web app (React + Vite build, baked into this image) ----
 	handle {
-		header Content-Type "text/html; charset=utf-8"
-		respond <<HTML
-			<!doctype html><title>ParikshaHub</title>
-			<body style="font-family:system-ui;max-width:42rem;margin:3rem auto;line-height:1.5">
-			<h1>ParikshaHub</h1>
-			<p>Exam platform from application to final selection, built to stay correct under failure.</p>
-			<p>APIs (operator login required): <code>/api/registration</code>, <code>/api/allocation</code>,
-			<code>/api/evaluation</code>, simulators at <code>/sim</code>. Admit card QR checks: <code>/verify/&lt;token&gt;</code>.</p>
-			<p>Source and documentation: <a href="https://github.com/harrsha9999/parikshahub">github.com/harrsha9999/parikshahub</a></p>
-			</body>
-			HTML 200
+		root * /srv
+		try_files {path} /index.html
+		file_server
 	}
 }
