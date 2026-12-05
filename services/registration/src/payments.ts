@@ -28,6 +28,8 @@ interface OrderRow {
   status: string;
   gateway_order_id: string | null;
   gateway_payment_id: string | null;
+  purpose: Purpose;
+  reference_id: string;
 }
 
 const view = (o: OrderRow): OrderView => ({
@@ -41,9 +43,13 @@ const view = (o: OrderRow): OrderView => ({
  * The applicant presses Pay. Returns the applicant's single open order, creating it if there is none.
  * Pressing Pay again (after a timeout, a refresh, a double click) returns the same order: no second charge is possible.
  */
+export type Purpose = "exam_fee" | "objection";
+
 export async function startPayment(
   pool: Pool,
   applicantId: string,
+  purpose: Purpose = "exam_fee",
+  referenceId = "",
 ): Promise<{ result: "already_settled"; feeStatus: string } | { result: "order"; order: OrderView }> {
   const step = await inTransaction(pool, async (tx) => {
     const { rows: applicants } = await tx.query<{ fee_status: string; cycle_id: string; fee_paise: number }>(
@@ -55,22 +61,35 @@ export async function startPayment(
     );
     const applicant = applicants[0];
     if (!applicant) throw new NotFound(`no applicant ${applicantId}`);
-    if (applicant.fee_status !== "pending") return { kind: "settled" as const, feeStatus: applicant.fee_status };
+
+    // What is owed: the exam fee, or the objection batch's Rs 100 per question.
+    let amount = applicant.fee_paise;
+    if (purpose === "exam_fee") {
+      if (applicant.fee_status !== "pending") return { kind: "settled" as const, feeStatus: applicant.fee_status };
+    } else {
+      const req = await tx.query<{ status: string; amount_paise: number }>(
+        `select status, amount_paise from objection_requests where batch_id::text = $1 and applicant_id = $2 for update`,
+        [referenceId, applicantId],
+      );
+      if (!req.rows[0]) throw new NotFound("no objection batch awaiting payment with that reference");
+      if (req.rows[0].status === "paid") return { kind: "settled" as const, feeStatus: "paid" };
+      amount = req.rows[0].amount_paise;
+    }
 
     const open = await tx.query<OrderRow>(
       `select o.*, a.cycle_id from payment_orders o join applicants a on a.id = o.applicant_id
-        where o.applicant_id = $1 and o.purpose = 'exam_fee' and o.status in ('created', 'pending')`,
-      [applicantId],
+        where o.applicant_id = $1 and o.purpose = $2 and o.reference_id = $3 and o.status in ('created', 'pending')`,
+      [applicantId, purpose, referenceId],
     );
     if (open.rows[0]) return { kind: "order" as const, order: open.rows[0] };
 
     const clock = await clockFor(tx, applicant.cycle_id);
     const now = clock.now();
     const { rows } = await tx.query<OrderRow>(
-      `insert into payment_orders (id, applicant_id, purpose, amount_paise, status, created_at, updated_at)
-       values ($1, $2, 'exam_fee', $3, 'created', $4, $4)
-       returning *, $5::text as cycle_id`,
-      [randomUUID(), applicantId, applicant.fee_paise, now, applicant.cycle_id],
+      `insert into payment_orders (id, applicant_id, purpose, reference_id, amount_paise, status, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, 'created', $6, $6)
+       returning *, $7::text as cycle_id`,
+      [randomUUID(), applicantId, purpose, referenceId, amount, now, applicant.cycle_id],
     );
     return { kind: "order" as const, order: rows[0]! };
   });
@@ -148,8 +167,9 @@ export async function applyGatewayVerdict(pool: Pool, verdict: GatewayVerdict, c
     }
 
     const otherPaid = await tx.query(
-      `select 1 from payment_orders where applicant_id = $1 and purpose = 'exam_fee' and status = 'paid' and id <> $2`,
-      [order.applicant_id, order.id],
+      `select 1 from payment_orders
+        where applicant_id = $1 and purpose = $3 and reference_id = $4 and status = 'paid' and id <> $2`,
+      [order.applicant_id, order.id, order.purpose, order.reference_id],
     );
     await recordCharge(tx, order, verdict.paymentId, now);
 
@@ -167,6 +187,24 @@ export async function applyGatewayVerdict(pool: Pool, verdict: GatewayVerdict, c
       `update payment_orders set status = 'paid', gateway_payment_id = $2, updated_at = $3 where id = $1`,
       [order.id, verdict.paymentId, now],
     );
+
+    if (order.purpose === "objection") {
+      // Objection batch paid: tell evaluation, which opens the objections to the subject experts.
+      await tx.query(`update objection_requests set status = 'paid' where batch_id::text = $1`, [order.reference_id]);
+      await publishEvent(
+        tx,
+        {
+          type: "objection.paid",
+          cycleId: order.cycle_id,
+          aggregateId: order.reference_id,
+          data: { batchId: order.reference_id, orderId: order.id, amountPaise: order.amount_paise },
+        },
+        cause,
+        clock,
+      );
+      return "paid";
+    }
+
     const { rows: updated } = await tx.query<{ version: number }>(
       `update applicants set fee_status = 'paid', version = version + 1 where id = $1 returning version`,
       [order.applicant_id],
@@ -187,12 +225,15 @@ export async function applyGatewayVerdict(pool: Pool, verdict: GatewayVerdict, c
   });
 }
 
+const chargeKind = (o: OrderRow) => (o.purpose === "objection" ? "objection_charge" : "fee_charge");
+const refundKind = (o: OrderRow) => (o.purpose === "objection" ? "objection_refund" : "fee_refund");
+
 async function recordCharge(tx: PoolClient, order: OrderRow, paymentId: string | null, at: Date): Promise<void> {
   await tx.query(
     `insert into ledger_entries (applicant_id, order_id, kind, amount_paise, gateway_ref, created_at)
-     values ($1, $2, 'fee_charge', $3, $4, $5)
+     values ($1, $2, $6, $3, $4, $5)
      on conflict do nothing`,
-    [order.applicant_id, order.id, order.amount_paise, paymentId, at],
+    [order.applicant_id, order.id, order.amount_paise, paymentId, at, chargeKind(order)],
   );
 }
 
@@ -251,10 +292,10 @@ export async function reconcileOnce(pool: Pool, cause: Cause): Promise<{ checked
       await gateway.refund(order.gateway_payment_id!, order.amount_paise, `refund-${order.id}`);
       await inTransaction(pool, async (tx) => {
         await tx.query(
-          `insert into ledger_entries (applicant_id, order_id, kind, amount_paise, gateway_ref, created_at)
-           values ($1, $2, 'fee_refund', $3, $4, now())
+          `insert into ledger_entries (applicant_id, order_id, kind, amount_paise, gateway_ref, ref_item, created_at)
+           values ($1, $2, $5, $3, $4, 'duplicate-capture', now())
            on conflict do nothing`,
-          [order.applicant_id, order.id, order.amount_paise, `refund-${order.id}`],
+          [order.applicant_id, order.id, order.amount_paise, `refund-${order.id}`, refundKind(order)],
         );
         await tx.query(`update payment_orders set status = 'refunded', updated_at = now() where id = $1`, [order.id]);
       });
@@ -264,5 +305,53 @@ export async function reconcileOnce(pool: Pool, cause: Cause): Promise<{ checked
     }
   }
 
+  refunded += await refundUpheldObjections(pool);
   return { checked, refunded };
+}
+
+/**
+ * Rs 100 back for each upheld objection, exactly once:
+ *   - one objection_refunds row per item (primary key), created from objection.upheld;
+ *   - the gateway call carries an idempotency key per item, so a retry after a timeout cannot refund twice;
+ *   - one ledger line per (order, kind, item), so the books cannot record it twice either.
+ * A failed call leaves the row pending; the next pass retries it with the same key.
+ */
+async function refundUpheldObjections(pool: Pool): Promise<number> {
+  const { rows } = await pool.query<{
+    item_id: string;
+    applicant_id: string;
+    amount_paise: number;
+    order_id: string;
+    gateway_payment_id: string;
+  }>(
+    `select r.item_id, r.applicant_id, r.amount_paise, o.id as order_id, o.gateway_payment_id
+       from objection_refunds r
+       join payment_orders o on o.purpose = 'objection' and o.reference_id = r.batch_id::text and o.status = 'paid'
+      where r.status = 'pending'
+      order by r.created_at limit 500`,
+  );
+  let done = 0;
+  for (const r of rows) {
+    const key = `objection-refund-${r.item_id}`;
+    try {
+      await gateway.refund(r.gateway_payment_id, r.amount_paise, key);
+      await inTransaction(pool, async (tx) => {
+        await tx.query(
+          `insert into ledger_entries (applicant_id, order_id, kind, amount_paise, gateway_ref, ref_item, created_at)
+           values ($1, $2, 'objection_refund', $3, $4, $5, now())
+           on conflict do nothing`,
+          [r.applicant_id, r.order_id, r.amount_paise, key, r.item_id],
+        );
+        await tx.query(`update objection_refunds set status = 'done', done_at = now() where item_id = $1`, [r.item_id]);
+      });
+      done++;
+    } catch (err) {
+      await pool.query(
+        `update objection_refunds set attempts = attempts + 1, last_error = $2 where item_id = $1`,
+        [r.item_id, err instanceof Error ? err.message : String(err)],
+      );
+      log.warn({ err, itemId: r.item_id }, "objection refund failed; will retry with the same idempotency key");
+    }
+  }
+  return done;
 }

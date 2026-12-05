@@ -15,6 +15,13 @@
       "when": 1796462118343,
       "tag": "0001_daily_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796462388789,
+      "tag": "0002_worried_hellcat",
+      "breakpoints": true
     }
   ]
 }

@@ -55,7 +55,43 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
   );
 
   const violations = [...overcharged.rows, ...mismatched.rows];
+
+  // Objections: refunds never exceed what was paid for a batch, and each done refund has exactly one ledger line.
+  const rf = cycleId ? `and q.cycle_id = $1` : "";
+  const objectionMoney = await pool.query(
+    `select q.batch_id, q.amount_paise as paid,
+            coalesce((select sum(l.amount_paise) from ledger_entries l join payment_orders o on o.id = l.order_id
+                       where o.purpose = 'objection' and o.reference_id = q.batch_id::text and l.kind = 'objection_refund'), 0) as refunded
+       from objection_requests q where q.status = 'paid' ${rf}`,
+    params,
+  );
+  const overRefunded = objectionMoney.rows.filter((r) => Number(r.refunded) > Number(r.paid));
+  const refundLines = await pool.query(
+    `select r.item_id, count(l.id) as ledger_lines
+       from objection_refunds r join objection_requests q on q.batch_id = r.batch_id
+       left join ledger_entries l on l.kind = 'objection_refund' and l.ref_item = r.item_id::text
+      where true ${rf}
+      group by r.item_id, r.status
+     having (r.status = 'done' and count(l.id) <> 1) or (r.status = 'pending' and count(l.id) <> 0)`,
+    params,
+  );
+  const pending = await pool.query<{ n: number }>(
+    `select count(*)::int as n from objection_refunds r join objection_requests q on q.batch_id = r.batch_id where r.status = 'pending' ${rf}`,
+    params,
+  );
+  const objectionViolations = [...overRefunded, ...refundLines.rows];
+
   return [
+    {
+      invariant: 1,
+      name: "An upheld objection is refunded exactly once",
+      ok: objectionViolations.length === 0,
+      detail:
+        objectionViolations.length === 0
+          ? `ok; ${pending.rows[0]!.n} upheld objection refund(s) in progress`
+          : `${overRefunded.length} batch(es) refunded more than paid; ${refundLines.rowCount} refund(s) without exactly one ledger line`,
+      violations: objectionViolations,
+    },
     {
       invariant: 1,
       name: "No applicant is charged the exam fee more than once",

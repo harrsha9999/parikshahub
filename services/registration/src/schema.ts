@@ -73,7 +73,9 @@ export const paymentOrders = pgTable(
     applicantId: uuid("applicant_id")
       .notNull()
       .references(() => applicants.id),
-    purpose: text("purpose", { enum: ["exam_fee"] }).notNull(),
+    purpose: text("purpose", { enum: ["exam_fee", "objection"] }).notNull(),
+    /** For objections: the objection batch being paid for. Empty for the exam fee. */
+    referenceId: text("reference_id").notNull().default(""),
     amountPaise: integer("amount_paise").notNull(),
     /**
      * created: our row exists; the gateway order may not yet (its reply may have timed out).
@@ -91,13 +93,14 @@ export const paymentOrders = pgTable(
     lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
   },
   (t) => [
-    // At most one open order per applicant and purpose: pressing Pay again returns the same order.
-    uniqueIndex("payment_orders_one_open")
-      .on(t.applicantId, t.purpose)
+    // At most one open order per applicant, purpose and reference: pressing Pay again returns the same order.
+    uniqueIndex("payment_orders_one_open_v2")
+      .on(t.applicantId, t.purpose, t.referenceId)
       .where(sql`${t.status} in ('created', 'pending')`),
-    // At most one paid order per applicant and purpose, ever. Invariant 1, enforced by the database.
-    uniqueIndex("payment_orders_one_paid")
-      .on(t.applicantId, t.purpose)
+    // At most one paid order per applicant, purpose and reference, ever (one exam fee; one payment per objection
+    // batch). Invariant 1, enforced by the database.
+    uniqueIndex("payment_orders_one_paid_v2")
+      .on(t.applicantId, t.purpose, t.referenceId)
       .where(sql`${t.status} = 'paid'`),
     index("payment_orders_open_idx").on(t.status, t.updatedAt),
     check("payment_orders_amount_positive", sql`${t.amountPaise} > 0`),
@@ -116,13 +119,43 @@ export const ledgerEntries = pgTable(
       .notNull()
       .references(() => applicants.id),
     orderId: uuid("order_id").references(() => paymentOrders.id),
-    kind: text("kind", { enum: ["fee_charge", "fee_refund", "fee_waiver"] }).notNull(),
+    kind: text("kind", { enum: ["fee_charge", "fee_refund", "fee_waiver", "objection_charge", "objection_refund"] }).notNull(),
     amountPaise: integer("amount_paise").notNull(),
     gatewayRef: text("gateway_ref"),
+    /** For an objection refund: the objection item it refunds. Empty otherwise. */
+    refItem: text("ref_item").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   },
   (t) => [
-    uniqueIndex("ledger_one_per_order_kind").on(t.orderId, t.kind),
+    // One line per (order, kind, item): a repeated callback or refund attempt can never add a second line.
+    uniqueIndex("ledger_one_per_order_kind_item").on(t.orderId, t.kind, t.refItem),
     uniqueIndex("ledger_one_waiver").on(t.applicantId).where(sql`${t.kind} = 'fee_waiver'`),
   ],
 );
+
+/** An objection batch evaluation asked us to collect payment for (from objection.batch_created). */
+export const objectionRequests = pgTable("objection_requests", {
+  batchId: uuid("batch_id").primaryKey(),
+  cycleId: text("cycle_id").notNull(),
+  applicantId: uuid("applicant_id").notNull(),
+  items: integer("items").notNull(),
+  amountPaise: integer("amount_paise").notNull(),
+  status: text("status", { enum: ["requested", "paid"] }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
+/**
+ * One row per upheld objection (from objection.upheld): Rs 100 to return, exactly once. The reconciler sends it to
+ * the gateway with an idempotency key per item and records one ledger line per item.
+ */
+export const objectionRefunds = pgTable("objection_refunds", {
+  itemId: uuid("item_id").primaryKey(),
+  batchId: uuid("batch_id").notNull(),
+  applicantId: uuid("applicant_id").notNull(),
+  amountPaise: integer("amount_paise").notNull(),
+  status: text("status", { enum: ["pending", "done"] }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  doneAt: timestamp("done_at", { withTimezone: true }),
+});

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { log, newCause, withTrace, type Cause } from "@ph/messaging";
+import { systemClock } from "@ph/clock";
+import { inTransaction, log, newCause, publishEvent, withTrace, type Cause } from "@ph/messaging";
 import { applicationSchema, registerApplicant } from "./applicants.js";
 import { Conflict, NotFound } from "./cycles.js";
 import { isValidGatewaySignature } from "./gateway-client.js";
@@ -67,13 +68,25 @@ export function createApp(pool: Pool, photos: Storage) {
   /** Move a cycle's clock. Test and operator use only (protected by the operator token once auth lands). */
   app.post("/cycles/:cycleId/clock", async (req, res) => {
     const body = z.object({ offsetMs: z.int().optional(), advanceMs: z.int().optional() }).parse(req.body);
-    const { rows } = await pool.query(
-      `update cycles set clock_offset_ms = coalesce($2, clock_offset_ms + coalesce($3, 0))
-        where id = $1 returning clock_offset_ms`,
-      [req.params.cycleId, body.offsetMs ?? null, body.advanceMs ?? null],
-    );
-    if (!rows[0]) throw new NotFound("no such cycle");
-    res.json({ cycleId: req.params.cycleId, clockOffsetMs: Number(rows[0].clock_offset_ms) });
+    const cycleId = req.params.cycleId as string;
+    const offset = await inTransaction(pool, async (tx) => {
+      const { rows } = await tx.query<{ clock_offset_ms: string }>(
+        `update cycles set clock_offset_ms = coalesce($2, clock_offset_ms + coalesce($3, 0))
+          where id = $1 returning clock_offset_ms`,
+        [cycleId, body.offsetMs ?? null, body.advanceMs ?? null],
+      );
+      if (!rows[0]) throw new NotFound("no such cycle");
+      const offsetMs = Number(rows[0].clock_offset_ms);
+      // Every service that keeps time for this cycle (results, public-read) follows the newest setting.
+      await publishEvent(
+        tx,
+        { type: "cycle.clock_set", cycleId, aggregateId: cycleId, data: { cycleId, offsetMs, setAt: Date.now() } },
+        causeOf(req),
+        systemClock,
+      );
+      return offsetMs;
+    });
+    res.json({ cycleId, clockOffsetMs: offset });
   });
 
   // ---- applicants ----
@@ -106,7 +119,10 @@ export function createApp(pool: Pool, photos: Storage) {
 
   // ---- payments ----
   app.post("/applicants/:id/payments", async (req, res) => {
-    const result = await startPayment(pool, req.params.id as string);
+    const body = z
+      .object({ purpose: z.enum(["exam_fee", "objection"]).default("exam_fee"), referenceId: z.string().default("") })
+      .parse(req.body ?? {});
+    const result = await startPayment(pool, req.params.id as string, body.purpose, body.referenceId);
     res.status(result.result === "order" ? 200 : 409).json(result);
   });
 

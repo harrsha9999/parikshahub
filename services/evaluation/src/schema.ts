@@ -267,6 +267,47 @@ export const normalisedMarks = pgTable(
   ],
 );
 
+/**
+ * Objections to the provisional key, Rs 100 per question. A candidate files several at once (a batch) and pays once
+ * for the batch; registration takes the payment and makes the refunds (one ledger for all money). Evaluation only
+ * learns "paid" and announces "upheld", through events.
+ */
+export const objectionBatches = pgTable("objection_batches", {
+  id: uuid("id").primaryKey(),
+  cycleId: text("cycle_id").notNull(),
+  candidateId: uuid("candidate_id").notNull(),
+  keyVersion: integer("key_version").notNull(),
+  amountPaise: integer("amount_paise").notNull(),
+  status: text("status", { enum: ["awaiting_payment", "paid"] }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+});
+
+export const objectionItems = pgTable(
+  "objection_items",
+  {
+    id: uuid("id").primaryKey(),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => objectionBatches.id),
+    cycleId: text("cycle_id").notNull(),
+    candidateId: uuid("candidate_id").notNull(),
+    keyVersion: integer("key_version").notNull(),
+    shift: smallint("shift").notNull(),
+    questionNo: smallint("question_no").notNull(),
+    claimedAnswer: text("claimed_answer").notNull(),
+    status: text("status", { enum: ["pending", "upheld", "rejected"] }).notNull(),
+    decidedBy: text("decided_by"),
+    decisionNote: text("decision_note"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+  },
+  (t) => [
+    // One objection per candidate per question of a key version.
+    uniqueIndex("objection_items_once").on(t.candidateId, t.keyVersion, t.shift, t.questionNo),
+    index("objection_items_question_idx").on(t.cycleId, t.keyVersion, t.shift, t.questionNo, t.status),
+  ],
+);
+
 /** A running count kept per cycle so progress screens do not count 9 lakh rows. */
 export const cycleCounters = pgTable("cycle_counters", {
   cycleId: text("cycle_id").primaryKey(),

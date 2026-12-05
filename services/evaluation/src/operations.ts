@@ -189,7 +189,15 @@ export async function submitReview(pool: Pool, sheetId: string, input: z.infer<t
  * Bulk "already read" sheets for scale tests (scenario 11 re-scores 3 lakh). They skip upload and storage on purpose:
  * that path is exercised by scenario 7. Their hash is of their synthetic content and their object key says so.
  */
-export async function generateReadSheets(pool: Pool, cycleId: string, count: number, seed: number, clock: Clock) {
+export async function generateReadSheets(
+  pool: Pool,
+  cycleId: string,
+  count: number,
+  seed: number,
+  clock: Clock,
+  /** Optional: real candidates (and their shifts) to make the sheets for; otherwise new random ids. */
+  forCandidates?: Array<{ candidateId: string; shift: number }>,
+) {
   const OPTIONS = "ABCD-";
   let rng = seed >>> 0 || 1;
   const next = () => ((rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0) / 4294967296);
@@ -204,8 +212,8 @@ export async function generateReadSheets(pool: Pool, cycleId: string, count: num
       let r = "";
       for (let q = 0; q < 150; q++) r += OPTIONS[Math.floor(next() * 5)];
       ids.push(randomUUID());
-      cands.push(randomUUID());
-      shifts.push((i % 3) + 1);
+      cands.push(forCandidates?.[i]?.candidateId ?? randomUUID());
+      shifts.push(forCandidates?.[i]?.shift ?? (i % 3) + 1);
       resp.push(r);
       shas.push(createHash("sha256").update(`${cycleId}|${seed}|${i}|${r}`).digest("hex"));
     }

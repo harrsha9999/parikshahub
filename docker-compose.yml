@@ -170,6 +170,16 @@ services:
     depends_on:
       registration: { condition: service_healthy }
 
+  # Worker: objection payments requested and objections upheld (from evaluation) -> money owed and refunds due.
+  registration-events:
+    <<: *node
+    command: ["node", "services/registration/dist/worker.js"]
+    environment:
+      <<: *registration-env
+      SERVICE_NAME: registration-events
+    depends_on:
+      registration: { condition: service_healthy }
+
   # ---- Allocation service: centres, seats, allocation runs (and admit cards, later) ------------------------------
 
   allocation:
@@ -279,6 +289,17 @@ services:
       <<: *evaluation-env
       SERVICE_NAME: scorer
       WORKER: scorer
+    depends_on:
+      evaluation: { condition: service_healthy }
+
+  # Worker: objection batches paid (from registration) -> objections open for the subject experts.
+  evaluation-events:
+    <<: *node
+    command: ["node", "services/evaluation/dist/worker.js"]
+    environment:
+      <<: *evaluation-env
+      SERVICE_NAME: evaluation-events
+      WORKER: events
     depends_on:
       evaluation: { condition: service_healthy }
 

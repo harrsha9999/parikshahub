@@ -25,6 +25,8 @@ export interface GatewayFaults {
   dropCallbacks: boolean;
   /** The status query reports "pending" even after capture. */
   statusLies: boolean;
+  /** Delay before answering a refund (the refund is recorded first): the caller times out not knowing it worked. */
+  refundResponseDelayMs: number;
 }
 
 const DEFAULT_FAULTS: GatewayFaults = {
@@ -33,6 +35,7 @@ const DEFAULT_FAULTS: GatewayFaults = {
   callbackPlan: ["now"],
   dropCallbacks: false,
   statusLies: false,
+  refundResponseDelayMs: 0,
 };
 
 interface GatewayOrder {
@@ -150,7 +153,7 @@ export function gatewayRouter(options: GatewayOptions): Router {
     res.json(publicOrder(shown));
   });
 
-  router.post("/refunds", (req, res) => {
+  router.post("/refunds", async (req, res) => {
     const { paymentId, amountPaise, idempotencyKey } = req.body as {
       paymentId?: string;
       amountPaise?: number;
@@ -173,6 +176,7 @@ export function gatewayRouter(options: GatewayOptions): Router {
     const refund = line("refund", order, paymentId, amountPaise!);
     refundsByKey.set(idempotencyKey, refund);
     ledger.push(refund);
+    await sleep(faults.refundResponseDelayMs);
     res.json({ refundId: `rfnd_${idempotencyKey}`, status: "processed", repeated: false });
   });
 

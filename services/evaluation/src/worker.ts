@@ -3,6 +3,7 @@ import { causedBy, createPool, log, runConsumer, type ConsumerOptions } from "@p
 import { createStorage, storageFromEnv } from "@ph/storage";
 import { BUCKETS, config, QUEUES } from "./config.js";
 import { coordinateOnce } from "./normalisation.js";
+import { handleRegistrationEvent } from "./objections.js";
 import { scoreSheets } from "./scoring.js";
 import { ingestSheet } from "./sheets.js";
 
@@ -24,6 +25,12 @@ const workers: Record<string, ConsumerOptions> = {
       const { sheetId } = message.data as { sheetId: string };
       await ingestSheet(tx, storage, sheetId, causedBy(message), systemClock);
     },
+  },
+  events: {
+    queue: "evaluation.registration-events",
+    bindings: ["objection.paid"],
+    prefetch: 20,
+    handler: async (message, tx) => handleRegistrationEvent(message, tx, systemClock),
   },
   scorer: {
     queue: QUEUES.score,

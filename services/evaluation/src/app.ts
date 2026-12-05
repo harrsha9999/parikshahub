@@ -6,6 +6,7 @@ import { systemClock } from "@ph/clock";
 import { inTransaction, log, newCause, withTrace, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { explainChange } from "./explain.js";
+import { decideObjection, decisionSchema, fileObjections, objectionSchema } from "./objections.js";
 import { checkInvariants } from "./invariants.js";
 import {
   attendanceSchema,
@@ -160,6 +161,40 @@ export function createApp(pool: Pool, storage: Storage) {
     res.json(rows);
   });
 
+  // ---- objections to the provisional key ----
+  app.post("/cycles/:cycleId/objections", async (req, res) => {
+    const input = objectionSchema.parse(req.body);
+    res.status(201).json(await fileObjections(pool, req.params.cycleId as string, input, causeOf(req), clock));
+  });
+
+  app.get("/objection-batches/:batchId", async (req, res) => {
+    const batch = await pool.query(`select * from objection_batches where id = $1`, [req.params.batchId]);
+    if (!batch.rows[0]) throw new HttpError(404, "no such objection batch");
+    const items = await pool.query(
+      `select id, shift, question_no, claimed_answer, status, decided_at from objection_items where batch_id = $1 order by shift, question_no`,
+      [req.params.batchId],
+    );
+    res.json({ ...batch.rows[0], items: items.rows });
+  });
+
+  app.post("/objection-items/:itemId/decision", async (req, res) => {
+    const input = decisionSchema.parse(req.body);
+    res.json(await decideObjection(pool, req.params.itemId as string, input, causeOf(req), clock));
+  });
+
+  /** For subject experts: objections per question (to prepare the revised key). */
+  app.get("/cycles/:cycleId/objections/summary", async (req, res) => {
+    const { rows } = await pool.query(
+      `select i.shift, i.question_no, count(*)::int as objections,
+              count(*) filter (where i.status = 'upheld')::int as upheld,
+              count(*) filter (where i.status = 'pending' and b.status = 'paid')::int as awaiting_decision
+         from objection_items i join objection_batches b on b.id = i.batch_id
+        where i.cycle_id = $1 group by i.shift, i.question_no order by objections desc limit 200`,
+      [req.params.cycleId],
+    );
+    res.json(rows);
+  });
+
   // ---- attendance ----
   app.post("/cycles/:cycleId/attendance", async (req, res) => {
     const input = attendanceSchema.parse(req.body);
@@ -192,6 +227,66 @@ export function createApp(pool: Pool, storage: Storage) {
   app.post("/cycles/:cycleId/synthetic-sheets", async (req, res) => {
     const { count, seed } = z.object({ count: z.int().min(1).max(1_000_000), seed: z.int().default(1) }).parse(req.body);
     res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, count, seed, clock));
+  });
+
+  /**
+   * The publication gate's questions to evaluation (invariant 6): is every sheet scored against the current key,
+   * normalised, with nothing unread, in review, quarantined or in conflict, and attendance closed where it was sent?
+   */
+  app.get("/internal/cycles/:cycleId/publication-readiness", async (req, res) => {
+    const cycleId = req.params.cycleId as string;
+    const blockers: string[] = [];
+    const key = await pool.query<{ version: number; kind: string }>(`select version, kind from key_sets where cycle_id = $1 and current`, [cycleId]);
+    const rev = key.rows[0]
+      ? await pool.query<{ status: string; blocked_reason: string | null; norm_version: number | null }>(
+          `select status, blocked_reason, norm_version from revision_processes where cycle_id = $1 and key_version = $2`,
+          [cycleId, key.rows[0].version],
+        )
+      : null;
+    if (!key.rows[0]) blockers.push("no answer key has been published");
+    else if (rev?.rows[0]?.status !== "normalised") blockers.push(`marks for key version ${key.rows[0].version} are not normalised yet (${rev?.rows[0]?.status}: ${rev?.rows[0]?.blocked_reason ?? ""})`);
+    const sheets = await pool.query<{ status: string; n: number }>(
+      `select status, count(*)::int as n from sheets where cycle_id = $1 and status in ('received', 'needs_review', 'quarantined', 'conflict') group by status`,
+      [cycleId],
+    );
+    for (const s of sheets.rows) blockers.push(`${s.n} sheet(s) ${s.status.replace("_", " ")}: every sheet must be resolved first`);
+    const att = await pool.query<{ centre_id: string; shift: number; received: number; expected: number | null }>(
+      `select a.centre_id, a.shift, count(*)::int as received, r.expected_records as expected
+         from attendance a left join centre_reports r on r.cycle_id = a.cycle_id and r.centre_id = a.centre_id and r.shift = a.shift
+        where a.cycle_id = $1 group by a.centre_id, a.shift, r.expected_records
+       having r.expected_records is null or count(*) < r.expected_records`,
+      [cycleId],
+    );
+    for (const a of att.rows) {
+      blockers.push(a.expected === null
+        ? `centre ${a.centre_id} shift ${a.shift} has not closed its attendance`
+        : `centre ${a.centre_id} shift ${a.shift} sent ${a.received} of ${a.expected} attendance records`);
+    }
+    const normVersion = rev?.rows[0]?.norm_version ?? null;
+    res.json({ cycleId, ready: blockers.length === 0, keyVersion: key.rows[0]?.version ?? null, keyKind: key.rows[0]?.kind ?? null, normVersion, blockers });
+  });
+
+  /** Normalised marks of one normalisation version, in candidate-id order, a page at a time (for results). */
+  app.get("/internal/cycles/:cycleId/normalised/:version", async (req, res) => {
+    const after = (req.query.after as string | undefined) ?? "00000000-0000-0000-0000-000000000000";
+    const limit = Math.min(Number(req.query.limit ?? 5000), 10_000);
+    const version = await pool.query(`select key_version, input_hash, candidates from normalisation_versions where cycle_id = $1 and version = $2`, [req.params.cycleId, req.params.version]);
+    if (!version.rows[0]) throw new HttpError(404, "no such normalisation version");
+    const { rows } = await pool.query(
+      `select candidate_id, sheet_id, shift, raw_quarters, wrong, normalised_centi
+         from normalised_marks where cycle_id = $1 and norm_version = $2 and candidate_id > $3
+        order by candidate_id limit $4`,
+      [req.params.cycleId, req.params.version, after, limit],
+    );
+    res.json({ ...version.rows[0], rows });
+  });
+
+  /** Synthetic sheets for given candidates (scale tests that also need real, registered candidates). */
+  app.post("/cycles/:cycleId/synthetic-sheets/for", async (req, res) => {
+    const { candidates, seed } = z
+      .object({ candidates: z.array(z.object({ candidateId: z.uuid(), shift: z.int().min(1).max(3) })).min(1).max(100_000), seed: z.int().default(1) })
+      .parse(req.body);
+    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, candidates.length, seed, clock, candidates));
   });
 
   app.get("/internal/invariants", async (req, res) => {
