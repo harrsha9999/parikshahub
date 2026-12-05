@@ -27,7 +27,7 @@ const SCENARIOS = {
   11: ["Scoring worker crashes halfway through re-scoring", "tests/scenarios/s07-s08-s11-s15-s16-sheets.test.ts", "scenario 11:"],
   12: ["Results at the announced minute; lookups with scoring stopped", "tests/scenarios/s12-s14-s18-results.test.ts", "scenario 12:"],
   13: ["SMS at 100/s with 2% silent drops; WhatsApp fallback; no duplicates", "tests/scenarios/s13-s14-notifications.test.ts", "scenario 13:"],
-  14: ["Corrected revision; departments told, one endpoint down", "tests/scenarios/s12-s14-s18-results.test.ts tests/scenarios/s13-s14-notifications.test.ts", "scenario 14 "],
+  14: ["Corrected revision; departments told, one endpoint down", "tests/scenarios/s12-s14-s18-results.test.ts tests/scenarios/s13-s14-notifications.test.ts", "scenario 12:|scenario 14 "],
   15: ["Attendance hours late and out of order; absent sheet flagged", "tests/scenarios/s07-s08-s11-s15-s16-sheets.test.ts", "scenario 15:"],
   16: ["Corrupt sheet image: quarantined, nothing blocked, someone told", "tests/scenarios/s07-s08-s11-s15-s16-sheets.test.ts", "scenarios 8 and 16"],
   17: ["One event changes shape; old and new versions side by side", "tests/scenarios/s17-event-versions.test.ts", "scenario 17:"],
