@@ -30,6 +30,20 @@ Every requirement in the brief, where it is met, and the evidence. Status as of 
 | Time can be told | Partly | per-cycle clock for publication and visibility; review claims, receipt timeouts and webhook back-off use real time |
 | Every request, job and event traceable from one id | Met | `traceId` in every envelope and log line; `x-trace-id` header |
 
+## Facts and constraints (page 3 of the brief)
+
+| Fact | How it is met | Evidence |
+|---|---|---|
+| Scale: 9 lakh applicants, 450 centres of 200-1,200 seats, 30 districts, 3 shifts over 2 days | generators default to these; allocation measured at 9 lakh / 450 centres; shifts 1-2 on day 1, shift 3 on day 2 (printed on the card) | scenario 2 full mode: 65-126 s per run, identical rerun |
+| Fee Rs 500, full waiver; callback and status query disagree | `fee_paise` default 50,000; waiver settles at once with a zero line; callback and status query go through one function; a reconciler settles timeouts; duplicate captures are refunded | scenario 1; invariant 1 |
+| Allocation: 3 district preferences, then application time; accessibility needs | candidates sorted by application time; needs placed first in ground-floor / scribe seats; seats are rows with a foreign key | scenarios 2, 3; property tests |
+| Admit cards: PDF with photo, centre, shift, public QR; 9 lakh downloads in 48 h | signed QR (Ed25519), public check page, candidate page with id + date of birth, PDFs in object storage | scenarios 4, 5, 6; live test B3, B8-B11 |
+| Paper: 150 questions per shift, different papers, +1 / -0.25 / 0, dropped = +1 for all, multiple correct answers | scoring in quarter marks; answer keys are versioned data per shift | scoring property test; scenario 10 |
+| Normalisation formula, 2 decimals | computed in Postgres `numeric`, population standard deviation, rounding half away from zero; SD 0 gives the overall mean | scenario 10; checked by hand on the live site (18.81) |
+| Merit: normalised marks, then fewer wrong answers, then earlier date of birth | one `row_number()` with exactly this order | scenarios 14, 18 |
+| Result day: 20 lakh lookups in the first hour, 9 lakh notifications in 30 minutes | lookups from a read model with Redis, no database query on the hot path; SMS at 95/s and the rest by WhatsApp, 20 in flight per worker | load test in operations.md; WhatsApp measured at 462/s on one worker (7.3 lakh in ~26 min) |
+| Departments: about 40, signed notifications for their posts | any number of departments per cycle; Ed25519-signed webhooks with a gap-free sequence, retried for 48 hours, plus a feed | scenario 14; live test A2 |
+
 ## Invariants
 
 | # | Invariant | Enforced by | Checked by |

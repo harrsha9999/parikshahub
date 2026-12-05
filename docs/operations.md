@@ -47,6 +47,21 @@ candidate. Run on the live server (2 vCPU) over HTTPS, with k6 on the same machi
 | 1,000/s | 8,618 | 10,777 | 482 ms | 5.0 s | 9.5 s | 0.02% |
 | 2,000/s | 865 | 28,932 | 8.1 s | 16.0 s | 16.6 s | 1.7% |
 
+**Second run, 6 December, k6 on a laptop (so it no longer shares the server's CPU), after removing the per-lookup
+database query:**
+
+| Offered | Answered in 20 s | Dropped | p50 | p95 | p99 | Errors |
+|---|---|---|---|---|---|---|
+| 100/s | 1,717 | 285 | 30 ms | 668 ms | 1.5 s | 0% |
+| 250/s | 4,941 | 59 | 25 ms | 222 ms | 466 ms | 0% |
+| 500/s | 8,273 | 1,728 | 25 ms | 297 ms | 441 ms | 0% |
+| 1,000/s | 10,655 | 4,209 | 102 ms | 669 ms | 4.8 s | 0% |
+| 2,000/s | 6,835 | 29,382 | 357 ms | 2.5 s | 5.7 s | 0% |
+
+The server answered about 530 lookups/s with no errors, and its CPU stayed under half used (Caddy 27%, public-read 13%,
+Postgres 6%, Redis 5%): the limit in this run was the laptop's internet connection, not the server. The server's own
+ceiling is therefore above 530/s; measuring it needs a load generator in the same Azure region.
+
 **Where it struggles.** About 250 lookups/s is what this machine sustains: past that, answers stay correct (no errors
 up to 1,000/s) but queue up, p95 passes a second, and k6 drops arrivals it has no free user for. At 2,000/s
 requests time out. CPU sampled during the 500/s step: k6 79%, Caddy 29% (TLS), public-read 19%, Postgres 15%,
