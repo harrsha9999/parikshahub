@@ -47,7 +47,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    mem_limit: 512m
+    # Peak 490 MB was measured while writing a 9 lakh allocation; 1 GB leaves headroom.
+    mem_limit: 1g
     restart: unless-stopped
 
   # Message broker: carries events between services and holds the job queues for workers.
@@ -145,6 +146,46 @@ services:
     depends_on:
       registration: { condition: service_healthy }
 
+  # ---- Allocation service: centres, seats, allocation runs (and admit cards, later) ------------------------------
+
+  allocation:
+    <<: *node
+    command: ["node", "services/allocation/dist/main.js"]
+    environment: &allocation-env
+      PORT: "3000"
+      SERVICE_NAME: allocation
+      DATABASE_URL: postgres://allocation:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/allocation
+      AMQP_URL: *amqp-url
+    ports:
+      - "127.0.0.1:3002:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  # Worker: keeps allocation's copy of candidates in step with registration's events.
+  allocation-events:
+    <<: *node
+    command: ["node", "services/allocation/dist/worker.js"]
+    environment:
+      <<: *allocation-env
+      SERVICE_NAME: allocation-events
+      WORKER: events
+    depends_on:
+      allocation: { condition: service_healthy }
+
+  # Worker: executes allocation runs. 9 lakh candidates are held in memory during a run, hence the larger limit.
+  allocator:
+    <<: *node
+    command: ["node", "--max-old-space-size=900", "services/allocation/dist/worker.js"]
+    mem_limit: 1g
+    environment:
+      <<: *allocation-env
+      SERVICE_NAME: allocator
+      WORKER: allocator
+    depends_on:
+      allocation: { condition: service_healthy }
+
   # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
 
   # The full automated test suite, against the real data stores above.
@@ -158,6 +199,7 @@ services:
       AMQP_URL: amqp://parikshahub:${RABBITMQ_PASSWORD:-local-rabbit-pw}@rabbitmq:5672
       LOG_LEVEL: warn
       REGISTRATION_URL: http://registration:3000
+      ALLOCATION_URL: http://allocation:3000
       SIMULATORS_URL: http://simulators:4000
     depends_on:
       postgres: { condition: service_healthy }
@@ -165,6 +207,9 @@ services:
       registration: { condition: service_healthy }
       registration-reconciler: { condition: service_started }
       simulators: { condition: service_healthy }
+      allocation: { condition: service_healthy }
+      allocation-events: { condition: service_started }
+      allocator: { condition: service_started }
 
 volumes:
   pgdata:

@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [{ "path": "../../packages/clock" }, { "path": "../../packages/messaging" }],
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
+}

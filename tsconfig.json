@@ -4,6 +4,7 @@
     { "path": "packages/clock" },
     { "path": "packages/messaging" },
     { "path": "simulators" },
-    { "path": "services/registration" }
+    { "path": "services/registration" },
+    { "path": "services/allocation" }
   ]
 }

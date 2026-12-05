@@ -1,0 +1,150 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Allocation owns exam centres, their physical seats, its own copy of candidates (built from registration's events),
+ * allocation runs and seat assignments.
+ *
+ * Invariants 2 and 3 are enforced by the database, not only by the algorithm:
+ *  - every seat is a row in `seats`; an assignment must point at one (foreign key), so a centre-shift cannot hold
+ *    more candidates than it has seat rows: overfilling is impossible, not just unlikely;
+ *  - one candidate per seat and one seat per candidate in a run (unique indexes);
+ *  - a candidate who needs a ground-floor seat or a scribe room can only be given one (foreign key on the seat's
+ *    flags plus a check).
+ */
+
+export const centres = pgTable(
+  "centres",
+  {
+    id: text("id").primaryKey(),
+    cycleId: text("cycle_id").notNull(),
+    districtCode: text("district_code").notNull(),
+    name: text("name").notNull(),
+    /** Seats per shift. */
+    capacity: integer("capacity").notNull(),
+    groundFloorSeats: integer("ground_floor_seats").notNull(),
+    scribeSeats: integer("scribe_seats").notNull(),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("centres_cycle_district_idx").on(t.cycleId, t.districtCode),
+    check("centres_capacity_range", sql`${t.capacity} between 1 and 5000`),
+    check("centres_special_seats_fit", sql`${t.groundFloorSeats} + ${t.scribeSeats} <= ${t.capacity}`),
+  ],
+);
+
+/**
+ * One row per physical seat in one shift. Seats 1..scribe are in the scribe room (ground floor), the next ones are
+ * other ground-floor seats, the rest upstairs.
+ */
+export const seats = pgTable(
+  "seats",
+  {
+    centreId: text("centre_id")
+      .notNull()
+      .references(() => centres.id),
+    shift: smallint("shift").notNull(),
+    seatNo: integer("seat_no").notNull(),
+    groundFloor: boolean("ground_floor").notNull(),
+    scribeRoom: boolean("scribe_room").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.centreId, t.shift, t.seatNo] }),
+    // Target for the assignment foreign key that also carries the seat's flags. A table constraint (not a separate
+    // index) so it exists as soon as the table does, before any foreign key refers to it.
+    unique("seats_with_flags").on(t.centreId, t.shift, t.seatNo, t.groundFloor, t.scribeRoom),
+    check("seats_shift_range", sql`${t.shift} between 1 and 3`),
+    check("seats_scribe_on_ground_floor", sql`not ${t.scribeRoom} or ${t.groundFloor}`),
+  ],
+);
+
+/**
+ * Allocation's own copy of each applicant, built from registration's events (it never reads registration's data).
+ * Events may arrive in any order, so every column but the id is optional until its event arrives.
+ */
+export const candidates = pgTable(
+  "candidates",
+  {
+    id: uuid("id").primaryKey(),
+    cycleId: text("cycle_id").notNull(),
+    applicationNo: text("application_no"),
+    districtPrefs: jsonb("district_prefs").$type<string[]>(),
+    needsGroundFloor: boolean("needs_ground_floor"),
+    needsScribe: boolean("needs_scribe"),
+    appliedAt: timestamp("applied_at", { withTimezone: true, mode: "string" }),
+    /** True once the fee is paid or waived. Only eligible candidates with full details are allocated. */
+    eligible: boolean("eligible").notNull().default(false),
+    /** Highest aggregate version seen from registration; older events are ignored. */
+    sourceVersion: integer("source_version").notNull().default(0),
+  },
+  (t) => [index("candidates_cycle_idx").on(t.cycleId, t.eligible)],
+);
+
+/**
+ * One row per allocation run. input_hash fingerprints exactly what the run read (candidates and seats);
+ * output_hash fingerprints the result. Same input_hash must always give the same output_hash (invariant 3).
+ */
+export const allocationRuns = pgTable(
+  "allocation_runs",
+  {
+    id: uuid("id").primaryKey(),
+    cycleId: text("cycle_id").notNull(),
+    status: text("status", { enum: ["queued", "running", "completed", "failed"] }).notNull(),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    inputHash: text("input_hash"),
+    outputHash: text("output_hash"),
+    /** counts: candidates, placed, outside preferences, per preference rank, durations. */
+    stats: jsonb("stats"),
+    failureReason: text("failure_reason"),
+    /** The run whose seats are the official allocation for the cycle. At most one per cycle. */
+    active: boolean("active").notNull().default(false),
+  },
+  (t) => [uniqueIndex("allocation_runs_one_active").on(t.cycleId).where(sql`${t.active}`)],
+);
+
+export const seatAssignments = pgTable(
+  "seat_assignments",
+  {
+    runId: uuid("run_id")
+      .notNull()
+      .references(() => allocationRuns.id),
+    candidateId: uuid("candidate_id").notNull(),
+    centreId: text("centre_id").notNull(),
+    shift: smallint("shift").notNull(),
+    seatNo: integer("seat_no").notNull(),
+    groundFloor: boolean("ground_floor").notNull(),
+    scribeRoom: boolean("scribe_room").notNull(),
+    needsGroundFloor: boolean("needs_ground_floor").notNull(),
+    needsScribe: boolean("needs_scribe").notNull(),
+    /** 1, 2 or 3: which preference it satisfied; 0 means outside all three (flagged for the controller). */
+    prefRank: smallint("pref_rank").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.runId, t.candidateId] }),
+    uniqueIndex("seat_assignments_one_per_seat").on(t.runId, t.centreId, t.shift, t.seatNo),
+    foreignKey({
+      name: "seat_assignments_real_seat",
+      columns: [t.centreId, t.shift, t.seatNo, t.groundFloor, t.scribeRoom],
+      foreignColumns: [seats.centreId, seats.shift, seats.seatNo, seats.groundFloor, seats.scribeRoom],
+    }),
+    check("seat_assignments_ground_floor_need", sql`not ${t.needsGroundFloor} or ${t.groundFloor}`),
+    check("seat_assignments_scribe_need", sql`not ${t.needsScribe} or ${t.scribeRoom}`),
+    index("seat_assignments_centre_idx").on(t.runId, t.centreId, t.shift),
+  ],
+);
