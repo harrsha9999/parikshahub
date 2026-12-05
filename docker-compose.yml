@@ -9,11 +9,12 @@
 name: parikshahub
 
 # Settings shared by every Node process: one image (see Dockerfile), started with a different command each time.
+# Only the registration service carries the `build:` section; every other Node service uses the image it builds.
+# (If each had its own `build:` for the same image name, some Compose versions build them in parallel and fail
+# with "image already exists".) pull_policy: never = the image is built here, never downloaded.
 x-node: &node
   image: parikshahub/app:local
-  build:
-    context: .
-    target: runtime
+  pull_policy: never
   restart: unless-stopped
   init: true
   mem_limit: 192m
@@ -137,6 +138,10 @@ services:
 
   registration:
     <<: *node
+    # The one service that builds the shared image (see x-node above).
+    build:
+      context: .
+      target: runtime
     command: ["node", "services/registration/dist/main.js"]
     environment: &registration-env
       <<: *s3-env
