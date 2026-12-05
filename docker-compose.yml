@@ -527,6 +527,8 @@ services:
   load:
     profiles: [tools]
     image: grafana/k6:2.4.0
+    # Root inside this one-shot tool container only, so it can write its summary into ./load/results.
+    user: "0"
     command: ["run", "/load/results-lookup.js"]
     environment:
       BASE: http://caddy:80
