@@ -36,6 +36,7 @@ Exchange: `ph.events` (topic; routing key = event type). Jobs go straight to a q
 | `applicant.registered` | 1, 2 | registration | allocation, results, notification | v1 flat: applicantId, applicationNo, fullName, phone, dateOfBirth, districtPrefs[3], needsGroundFloor, needsScribe, appliedAt. v2 grouped: name{full}, contact{phone}, preferences{districts}, accessibility{groundFloor,scribe}. Read through `readApplicantRegistered` (packages/contracts). |
 | `applicant.fee_settled` | 1 | registration | allocation | applicantId, how (paid/waived), orderId, amountPaise |
 | `applicant.photo_updated` | 1 | registration | allocation (reissues the card, urgent) | applicantId, photoVersion, photoKey, sha256 |
+| `cycle.scheduled` | 1 | registration | allocation (printed on admit cards) | cycleId, scheduledAt (newest wins), examName, shifts[{shift, date, starts, ends}], reportingMinutesBefore, gateClosesMinutesBefore, instructions[], helpdesk |
 | `cycle.clock_set` | 1 | registration | results, public-read | cycleId, offsetMs, setAt (newest wins) |
 | `allocation.completed` | 1 | allocation | (audit) | runId, active, inputHash, outputHash, stats |
 | `allocation.candidates_moved` | 1 | allocation | notification | cycleId, amendment, centreId, centreName, candidateIds[] |

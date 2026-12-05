@@ -16,6 +16,25 @@ components:
       type: http
       scheme: basic
   schemas:
+    ExamSchedule:
+      type: object
+      required: [examName, shifts, reportingMinutesBefore, gateClosesMinutesBefore, instructions]
+      properties:
+        examName: { type: string }
+        shifts:
+          type: array
+          items:
+            type: object
+            required: [shift, date, starts, ends]
+            properties:
+              shift: { type: integer, minimum: 1, maximum: 3 }
+              date: { type: string, format: date }
+              starts: { type: string, example: "10:00" }
+              ends: { type: string, example: "12:30" }
+        reportingMinutesBefore: { type: integer }
+        gateClosesMinutesBefore: { type: integer }
+        instructions: { type: array, items: { type: string } }
+        helpdesk: { type: string }
     Error:
       type: object
       properties:
@@ -320,6 +339,120 @@ paths:
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "404": { description: Not found }
         "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/cycles/{cycleId}/schedule:
+    put:
+      tags: [registration]
+      summary: "Publish or change the exam schedule (announced as cycle.scheduled)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ExamSchedule" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+  /public/exams:
+    get:
+      tags: [public]
+      summary: "The platform and board names, and every exam with a published schedule"
+      description: "Who: public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /public/answer-keys/{cycleId}:
+    get:
+      tags: [public]
+      summary: "Published answer key versions (provisional, revised) with reasons"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /public/answer-keys/{cycleId}/{version}/{shift}:
+    get:
+      tags: [public]
+      summary: "One key version for one shift: accepted option(s) per question, dropped questions"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: integer } }
+        - { name: shift, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /public/admit-card-status/{cycleId}:
+    get:
+      tags: [public]
+      summary: "Whether admit cards are released, since when, and how many are ready"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /admit-card/{candidateId}:
+    get:
+      tags: [public]
+      summary: "A candidate's own card status, queue position, schedule slot and centre (needs date of birth)"
+      description: "Who: public (candidate)"
+      security: []
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+        - { name: dob, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /admit-card/{candidateId}/pdf:
+    get:
+      tags: [public]
+      summary: "A candidate's own admit card PDF (needs date of birth)"
+      description: "Who: public (candidate)"
+      security: []
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+        - { name: dob, in: query, required: false, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /results/{cycleId}/revisions:
+    get:
+      tags: [public]
+      summary: "Result revisions already visible (by the cycle's clock), with reasons, and the next publication minute"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+  /api/allocation/cycles/{cycleId}/admit-cards/reissue:
+    post:
+      tags: [allocation]
+      summary: "Re-issue every current card in the bulk queue (schedule or layout changed); old versions show INVALID"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
   /admit-cards/public-key:
     get:
       tags: [public]

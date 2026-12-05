@@ -105,7 +105,14 @@ Staff pages and APIs ask for a login (HTTP basic auth). These are demo credentia
 | `helpdesk` | `ph-helpdesk-demo` | read-only: admit card status, why marks changed, revisions |
 | `department` | `ph-department-demo` | the Public Works (PWD) selections feed only |
 
-Candidates do not log in: results take the candidate id and date of birth; admit cards are checked by their QR code.
+Candidates do not log in: results and their own admit card take the candidate id and date of birth; anyone can check
+an admit card by its QR code. The public site (home notices, answer keys, results, admit cards) reads only public
+endpoints, so everything on it comes from the services' data.
+
+To publish an exam's schedule (it is data, entered by staff) and re-issue its admit cards in the current layout:
+```bash
+node scenarios/publish-demo-schedule.mjs http://localhost:8080 demo-2027
+```
 
 ## Where things are
 
