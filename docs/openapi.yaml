@@ -1,0 +1,932 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: |
+    Every public and staff endpoint, as reached through the entry point (Caddy). Staff endpoints use HTTP basic
+    auth with a role login (demo password ph-<role>-demo); the role(s) allowed are listed per operation.
+    Department webhooks (outbound) and their verification are described in docs/events.md. Every response
+    carries x-trace-id; send x-trace-id to continue a trace.
+servers:
+  - url: https://20-219-78-87.sslip.io
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    roleLogin:
+      type: http
+      scheme: basic
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+security: []
+paths:
+  /api/registration/cycles:
+    post:
+      tags: [registration]
+      summary: "Create an exam cycle (each scenario run uses its own)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/cycles/{cycleId}:
+    get:
+      tags: [registration]
+      summary: "Read a cycle, including its clock offset"
+      description: "Who: operator, finance, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/cycles/{cycleId}/clock:
+    post:
+      tags: [registration]
+      summary: "Move the cycle's clock (offsetMs or advanceMs); announces cycle.clock_set"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/cycles/{cycleId}/applicants:
+    post:
+      tags: [registration]
+      summary: "Apply (name, date of birth, phone, 3 district preferences, needs, fee waiver)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/applicants/{applicantId}:
+    get:
+      tags: [registration]
+      summary: "An applicant and their payment orders"
+      description: "Who: operator, finance, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: applicantId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/applicants/{applicantId}/photo:
+    post:
+      tags: [registration]
+      summary: "Upload a new photo version (raw JPEG or PNG body)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: applicantId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/applicants/{applicantId}/payments:
+    post:
+      tags: [registration]
+      summary: "Press Pay: returns the single open order (purpose exam_fee or objection + referenceId)"
+      description: "Who: operator, finance"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: applicantId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /gateway/callback:
+    post:
+      tags: [public]
+      summary: "Gateway success/failure callback; x-gateway-signature = HMAC-SHA256 of the raw body"
+      description: "Who: payment gateway (HMAC signature)"
+      security: []
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/registration/internal/invariants:
+    get:
+      tags: [registration]
+      summary: "Invariant 1 checks on live data"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/centres/generate:
+    post:
+      tags: [allocation]
+      summary: "Generate centres and their physical seats from a seed"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/candidates/generate:
+    post:
+      tags: [allocation]
+      summary: "Generate candidates from a seed (scale tests)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/allocation-runs:
+    post:
+      tags: [allocation]
+      summary: "Queue an allocation run (base + amendments)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+    get:
+      tags: [allocation]
+      summary: "Runs with input and output fingerprints"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/allocation-runs/{runId}:
+    get:
+      tags: [allocation]
+      summary: "One run: status, hashes, statistics"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: runId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/centres/{centreId}/cancel:
+    post:
+      tags: [allocation]
+      summary: "Cancel a centre: amendment N, displaced candidates moved, cards reissued"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: centreId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/candidates/{candidateId}/seat:
+    get:
+      tags: [allocation]
+      summary: "A candidate's seat in the active allocation"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/admit-cards/release:
+    post:
+      tags: [allocation]
+      summary: "Issue and queue admit cards for every seated candidate"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/cycles/{cycleId}/admit-cards/progress:
+    get:
+      tags: [allocation]
+      summary: "Cards queued, generated, superseded"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/candidates/{candidateId}/admit-card:
+    get:
+      tags: [allocation]
+      summary: "Card status, queue position, verify link, version history"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/candidates/{candidateId}/admit-card.pdf:
+    get:
+      tags: [allocation]
+      summary: "Download the current card (409 while still being generated)"
+      description: "Who: operator, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /verify/{token}:
+    get:
+      tags: [public]
+      summary: "QR check: VALID or INVALID with reason; masked details only"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /admit-cards/public-key:
+    get:
+      tags: [public]
+      summary: "Ed25519 public key that signs admit card QR codes"
+      description: "Who: public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/allocation/internal/invariants:
+    get:
+      tags: [allocation]
+      summary: "Invariants 2, 3, 8 on live data"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/hubs/{hubId}/batches/{batchId}:
+    put:
+      tags: [evaluation]
+      summary: "Announce a batch manifest (sheetRef, sha256, size); answers with what is missing"
+      description: "Who: operator, hub"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: hubId, in: path, required: true, schema: { type: string } }
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+    get:
+      tags: [evaluation]
+      summary: "Batch progress"
+      description: "Who: operator, hub"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: hubId, in: path, required: true, schema: { type: string } }
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/hubs/{hubId}/batches/{batchId}/sheets/{sheetRef}:
+    put:
+      tags: [evaluation]
+      summary: "Upload one sheet (raw bytes; must match the manifest hash, else 422)"
+      description: "Who: operator, hub"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: hubId, in: path, required: true, schema: { type: string } }
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+        - { name: sheetRef, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/hubs/{hubId}/batches/{batchId}/complete:
+    post:
+      tags: [evaluation]
+      summary: "Close a batch (409 with the missing list if incomplete)"
+      description: "Who: operator, hub"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: hubId, in: path, required: true, schema: { type: string } }
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/key-sets:
+    post:
+      tags: [evaluation]
+      summary: "Publish an answer key version for all three shifts (provisional or revised); re-scoring follows"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/key-sets/{version}/score:
+    post:
+      tags: [evaluation]
+      summary: "Queue scoring of any unscored sheet for a key version"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/progress:
+    get:
+      tags: [evaluation]
+      summary: "Sheets by state, scores per key version, review queue size"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/revisions:
+    get:
+      tags: [evaluation]
+      summary: "Key revisions (rescoring, blocked with reason, normalised) and normalisation versions"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/alerts:
+    get:
+      tags: [evaluation]
+      summary: "Quarantined and conflicting sheets"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/candidates/{candidateId}/marks:
+    get:
+      tags: [evaluation]
+      summary: "Marks per key version, with the sheet hash"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/candidates/{candidateId}/marks/changes:
+    get:
+      tags: [evaluation]
+      summary: "Why marks changed between key versions, question by question"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/objections:
+    post:
+      tags: [evaluation]
+      summary: "File objections (Rs 100 each); registration then collects payment"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/objection-batches/{batchId}:
+    get:
+      tags: [evaluation]
+      summary: "An objection batch and its items"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/objection-items/{itemId}/decision:
+    post:
+      tags: [evaluation]
+      summary: "Uphold or reject (once); upheld -> refund"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/objections/summary:
+    get:
+      tags: [evaluation]
+      summary: "Objections per question"
+      description: "Who: operator, expert, reviewer, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/attendance:
+    post:
+      tags: [evaluation]
+      summary: "Attendance records, late and in any order (latest recorded at the centre wins)"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/centres/{centreId}/shifts/{shift}/close:
+    post:
+      tags: [evaluation]
+      summary: "A centre has sent all attendance for a shift"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: centreId, in: path, required: true, schema: { type: string } }
+        - { name: shift, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/cycles/{cycleId}/review/claim:
+    post:
+      tags: [evaluation]
+      summary: "Take the next unreadable sheet (204 when none)"
+      description: "Who: operator, reviewer"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/review/{sheetId}:
+    post:
+      tags: [evaluation]
+      summary: "Submit the answers read by a person"
+      description: "Who: operator, reviewer"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: sheetId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/internal/cycles/{cycleId}/publication-readiness:
+    get:
+      tags: [evaluation]
+      summary: "The publication gate's blockers"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/internal/cycles/{cycleId}/normalised/{version}:
+    get:
+      tags: [evaluation]
+      summary: "Normalised marks, paged"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: version, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/evaluation/internal/invariants:
+    get:
+      tags: [evaluation]
+      summary: "Invariants 4 and 5 on live data"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/departments:
+    put:
+      tags: [results]
+      summary: "Departments, posts, webhook URLs (snapshotted into each revision)"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+    get:
+      tags: [results]
+      summary: "Departments"
+      description: "Who: operator, expert, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/publications:
+    post:
+      tags: [results]
+      summary: "Schedule revision N for a future minute (refused unless the gate is clear)"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/revisions:
+    get:
+      tags: [results]
+      summary: "Revisions: status, minute, hash, rows, changed, reason"
+      description: "Who: operator, expert, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/revisions/{revision}/changes:
+    get:
+      tags: [results]
+      summary: "Who changed in revision N, before and after"
+      description: "Who: operator, expert, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/departments/{code}/selections:
+    get:
+      tags: [results]
+      summary: "A department's selections in the live revision"
+      description: "Who: operator, expert, helpdesk"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/revisions/{revision}/rebuild:
+    post:
+      tags: [results]
+      summary: "Rebuild a revision from history; accepted only if the fingerprint matches"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/cycles/{cycleId}/revisions/{revision}/rows:
+    delete:
+      tags: [results]
+      summary: "Delete a revision's rows (scenario 18)"
+      description: "Who: operator, expert"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: revision, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/results/internal/invariants:
+    get:
+      tags: [results]
+      summary: "Invariants 6 and 7 on live data"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /results/{cycleId}/{candidateId}:
+    get:
+      tags: [public]
+      summary: "A candidate's result and its revision history; 404 not_published before the minute"
+      description: "Who: public (candidate id + date of birth)"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+        - { name: candidateId, in: path, required: true, schema: { type: string } }
+        - { name: dob, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /results/{cycleId}:
+    get:
+      tags: [public]
+      summary: "Which revision is visible now, and the next publication minute"
+      description: "Who: public"
+      security: []
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/notification/cycles/{cycleId}/campaigns:
+    post:
+      tags: [notification]
+      summary: "Send news to a cycle's candidates (channel plan by vendor capacity)"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/notification/cycles/{cycleId}/notifications/summary:
+    get:
+      tags: [notification]
+      summary: "Delivered, in progress, unreached, fallbacks"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/notification/departments/{code}/feed:
+    get:
+      tags: [notification]
+      summary: "Department catch-up feed: every message after a sequence number"
+      description: "Who: operator, department"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/notification/cycles/{cycleId}/departments/deliveries:
+    get:
+      tags: [notification]
+      summary: "Webhook delivery state per department"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /departments/public-key:
+    get:
+      tags: [public]
+      summary: "Ed25519 public key that signs department webhooks"
+      description: "Who: public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/notification/internal/invariants:
+    get:
+      tags: [notification]
+      summary: "Invariant 9 on live data"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/ops/invariants:
+    get:
+      tags: [ops]
+      summary: "All ten invariants from every service"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }
+  /api/ops/queues:
+    get:
+      tags: [ops]
+      summary: "Queue depths and dead letters"
+      description: "Who: operator"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+        "409": { description: Refused in the current state (reason in the body) }

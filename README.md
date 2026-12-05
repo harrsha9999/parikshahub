@@ -1,24 +1,127 @@
 # ParikshaHub
 
-The platform that takes a state recruitment exam from application to final selection: fees, centre allocation, admit cards, answer sheet scanning, scoring, answer key objections, result publication and notifications. It is built to stay correct when parts crash, repeat, arrive late or arrive out of order.
+The platform that takes a state recruitment exam (about 9 lakh applicants, 450 centres, 3 shifts) from application
+to final selection: fees, centre allocation, admit cards, answer sheet scanning, scoring, answer key objections,
+normalisation, result publication and notifications. It is built so that ten invariants hold when parts of it crash,
+repeat, arrive late or arrive out of order, and every one of the brief's 18 scenarios has an automated test that
+runs against the live system.
 
-> Work in progress for the Algohire Software Engineer (Full Stack) take-home, 5–6 December 2026.
+| | |
+|---|---|
+| Live | **https://20-219-78-87.sslip.io** (web app; staff APIs need a role login, below) |
+| Video (3 min) | VIDEO_LINK |
+| Documents | [solution](docs/solution.md) · [OpenAPI](docs/openapi.yaml) · [events and queues](docs/events.md) · [operations](docs/operations.md) · [requirements checklist](docs/checklist.md) |
 
-## Quick start
+## Run it (one command)
 
-Needs only a container runtime (Docker or compatible).
+Needs only a container runtime (Docker with Compose v2).
 
 ```bash
-docker compose up --build
+git clone https://github.com/harrsha9999/parikshahub.git
+cd parikshahub
+docker compose up -d --build
 ```
 
-Full setup, tests, the scenario runner, the load test, scaling, demo logins, the live URL and the video link will be listed here as they land.
+This starts everything: 6 services and their workers, Postgres, RabbitMQ, Redis, SeaweedFS (S3), the simulators
+(payment gateway, scanning hub, SMS, WhatsApp, department endpoints), Caddy, and a one-shot `seed` that creates the
+demo cycle `demo-2027` (20,000 candidates, allocation, admit cards, scored exam, 5 departments, results published).
+First build: a few minutes. Then open **http://localhost:8080**.
 
-## Documents
+```bash
+docker compose ps
+```
+```bash
+docker compose logs seed
+```
+The seed prints a few demo candidate ids and dates of birth to try on the result page.
 
-| Document | Contents |
-|---|---|
-| [docs/solution.md](docs/solution.md) | Requirements, conflicts and decisions, architecture, scenario status, limitations, AI use |
-| [docs/openapi.yaml](docs/openapi.yaml) | Every public and department endpoint |
-| [docs/events.md](docs/events.md) | Every event and queue: shapes, versions, producers, consumers, retries |
-| [docs/operations.md](docs/operations.md) | Deployment, admit card release and result day, monitoring, cost |
+## Tests, the scenario runner and the load test
+
+```bash
+docker compose run --rm tests
+```
+Every automated test (unit, property-based, integration, and all scenarios) inside Docker against the running stack.
+
+```bash
+docker compose run --rm scenario list
+```
+```bash
+docker compose run --rm scenario 4 --seed 42
+```
+```bash
+docker compose run --rm scenario all
+```
+The scenario runner runs any scenario end to end against the running system (injecting its faults: killed worker
+containers, duplicate and late callbacks, broken uploads, dropped SMS, a department endpoint down, ...), then checks
+all ten invariants across every service and prints a pass/fail table. Exit code 0 only if everything passed.
+Against the live deployment, run the same command on the server.
+
+```bash
+docker compose run --rm load
+```
+Load test of result lookups (k6), stepping 100 → 2,000 lookups/s; numbers in `load/results/summary.txt` and in
+[operations.md](docs/operations.md).
+
+## Scale a worker, kill a component
+
+```bash
+docker compose up -d --scale card-worker-bulk=4 --scale scorer=4
+```
+```bash
+docker compose kill scorer
+```
+```bash
+docker compose stop results evaluation
+```
+```bash
+docker compose start results evaluation
+```
+Every worker kind is its own service: allocator, card-worker-bulk, card-worker-urgent, evaluation-ingest, scorer,
+evaluation-coordinator, results-events, results-publisher, public-read-projector, notification-events, sms-sender,
+whatsapp-sender, notification-sweeper, webhook-dispatcher, registration-reconciler and the `*-events` consumers.
+Watch queues in the operations console or RabbitMQ (http://localhost:15672, `parikshahub` / `local-rabbit-pw`).
+
+Replay dead-lettered messages after fixing their cause:
+```bash
+docker compose exec allocation node packages/messaging/dist/replay-dlq.js cards.generate.bulk
+```
+
+Trace one request or event across services:
+```bash
+docker compose logs | grep <traceId>
+```
+
+## Demo logins
+
+Staff pages and APIs ask for a login (HTTP basic auth). These are demo credentials for generated data.
+
+| Role | Password | Can use |
+|---|---|---|
+| `operator` | `ph-operator-demo` | everything, including the operations console and simulators' fault switches |
+| `finance` | `ph-finance-demo` | registration: payments, ledger, refunds |
+| `expert` | `ph-expert-demo` | answer keys, objections, normalisation, publication |
+| `hub` | `ph-hub-demo` | sheet uploads |
+| `reviewer` | `ph-reviewer-demo` | the human review queue |
+| `helpdesk` | `ph-helpdesk-demo` | read-only: admit card status, why marks changed, revisions |
+| `department` | `ph-department-demo` | a department's selections feed |
+
+Candidates do not log in: results take the candidate id and date of birth; admit cards are checked by their QR code.
+
+## Where things are
+
+```
+services/registration   cycles, clocks, applicants, photos, payments, ledger, objection payments and refunds
+services/allocation     centres, seats, allocation runs and amendments, admit cards (PDF, signed QR)
+services/evaluation     uploads, sheets, attendance, answer keys, scoring, review, normalisation, objections
+services/results        merit lists, departments, numbered revisions, the publication gate and minute
+services/public-read    read model for result lookups (own database + Redis)
+services/notification   SMS, WhatsApp, fallbacks, signed department webhooks and feed
+services/ops            all ten invariants in one report; queue depths
+packages/messaging      envelope, outbox, inbox, retries, dead-letter queues, trace ids, migrations
+packages/contracts      the simulated sheet format; versioned event readers
+packages/clock          the injectable clock;  packages/storage  S3 helper
+simulators              gateway, scanning hub, SMS, WhatsApp, departments, each with fault switches
+apps/web                React + Vite: operations console, result lookup, admit card check
+tests/scenarios         one test file per scenario group;  scenarios/run.mjs  the runner
+load                    k6 load test;  infra  Postgres init, Caddy, SeaweedFS keys;  docs  the documents
+```
