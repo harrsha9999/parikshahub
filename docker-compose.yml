@@ -119,7 +119,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 20
-    mem_limit: 512m
+    # 512 MB was too tight: near the cap SeaweedFS paused 15 s at a time (missed heartbeats) and uploads crawled.
+    mem_limit: 1g
     restart: unless-stopped
 
   # ---- Simulators: every outside party, with fault switches ------------------------------------------------------

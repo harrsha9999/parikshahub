@@ -91,7 +91,9 @@ export const sheets = pgTable(
     uniqueIndex("sheets_one_per_candidate_shift")
       .on(t.cycleId, t.candidateId, t.shift)
       .where(sql`${t.status} in ('read', 'needs_review', 'flagged_absent')`),
-    index("sheets_cycle_status_idx").on(t.cycleId, t.status),
+    // (cycle, status, id): paging a cycle's read sheets in id order (queueing scoring jobs) is a range read, not a
+    // walk of every cycle's sheets (measured 0.8 s per page of 500 at 50,000 sheets).
+    index("sheets_cycle_status_idx").on(t.cycleId, t.status, t.id),
     check("sheets_responses_length", sql`${t.responses} is null or length(${t.responses}) = 150`),
   ],
 );

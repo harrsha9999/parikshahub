@@ -126,7 +126,7 @@ describe("scenario 14 (second half): departments notified, including one whose e
     // PWD's endpoint is down from the start.
     await api("PUT", `${SIM}/department/_faults`, { down: ["PWD"] });
     await api("POST", `${RES}/cycles/${cycleId}/publications`, { publishAt: new Date(Date.now() + 4000).toISOString(), reason: "first publication" });
-    await waitFor(() => api("GET", `${SIM}/department/_received?code=REV`).then((r) => r.body.received), (m: any[]) => m.length === 1, "REV got revision 1", 120_000);
+    await waitFor(() => api("GET", `${SIM}/department/_received?code=REV&cycleId=${cycleId}`).then((r) => r.body.received), (m: any[]) => m.length === 1, "REV got revision 1", 120_000);
 
     // A correction: 5 shift-1 candidates were absent.
     const absent = people.filter((p) => p.shift === 1).slice(0, 5);
@@ -148,11 +148,11 @@ describe("scenario 14 (second half): departments notified, including one whose e
 
     // PWD has been failing all along; it is retried with back-off, and has received nothing.
     await waitFor(() => notif.query(`select max(attempts)::int as a from department_messages where cycle_id = $1 and department_code = 'PWD'`, [cycleId]).then((r) => r.rows[0].a ?? 0), (a) => a >= 2, "PWD retried", 60_000);
-    expect((await api("GET", `${SIM}/department/_received?code=PWD`)).body.received).toHaveLength(0);
+    expect((await api("GET", `${SIM}/department/_received?code=PWD&cycleId=${cycleId}`)).body.received).toHaveLength(0);
 
     // The endpoint comes back: everything arrives, in order, with valid signatures.
     await api("PUT", `${SIM}/department/_faults`, { down: [] });
-    const pwd = await waitFor(() => api("GET", `${SIM}/department/_received?code=PWD`).then((r) => r.body), (b) => b.received.length === 2, "PWD caught up", 120_000);
+    const pwd = await waitFor(() => api("GET", `${SIM}/department/_received?code=PWD&cycleId=${cycleId}`).then((r) => r.body), (b) => b.received.length === 2, "PWD caught up", 120_000);
     expect(pwd.received.map((m: any) => m.seq)).toEqual([1, 2]);
     expect(pwd.received.map((m: any) => m.revision)).toEqual([1, 2]);
     expect(pwd.rejectedBadSignature).toBe(0);

@@ -3,6 +3,9 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
 
+// A hub uploads a whole batch in one request; thousands of sheets can take over a minute on a busy machine.
+const UPLOAD_TIMEOUT_MS = 180_000;
+
 /**
  * Scenario 10: "The revised key changes 3 answers and drops 1 question. Every affected sheet is re-scored,
  * normalisation is recomputed, and each candidate can see why their marks changed."
@@ -124,7 +127,7 @@ describe("normalisation waits for sheets in human review", () => {
     await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "provisional", reason: "provisional key", shifts: await setterKey(cycleId) });
     const people = Array.from({ length: 30 }, (_, i) => ({ candidateId: randomUUID(), shift: (i % 3) + 1 }));
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-10", batchId: `${cycleId}-B1`, candidates: people, illegible: 3 });
-    await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {});
+    await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {}, { timeoutMs: UPLOAD_TIMEOUT_MS });
 
     const blocked = await waitFor(() => revisions(cycleId), (r) => revision(r, 1)?.status === "blocked", "blocked", 60_000);
     expect(revision(blocked, 1)!.blocked_reason).toMatch(/3 sheet\(s\) in human review/);

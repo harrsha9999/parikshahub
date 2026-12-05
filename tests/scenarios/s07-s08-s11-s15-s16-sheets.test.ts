@@ -5,6 +5,9 @@ import { scoreSheet } from "../../services/evaluation/src/scoring.js";
 import { containerName, killContainer, startContainer } from "../support/docker.js";
 import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
 
+// A hub uploads a whole batch in one request; thousands of sheets can take over a minute on a busy machine.
+const UPLOAD_TIMEOUT_MS = 180_000;
+
 /**
  * Scenarios 7, 8, 11, 15, 16: answer sheet upload, review, scoring and attendance, against the live stack.
  * Sizes: S8_ILLEGIBLE (default 300 of 1,000 sheets), S11_SHEETS (default 50,000; the brief says 3 lakh).
@@ -52,20 +55,20 @@ describe("scenario 7: a broken upload resumes; another hub uploads the same batc
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-07", batchId: `${cycleId}-B1`, candidates: people });
 
     // The network fails after 250 sheets.
-    const first = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, { breakAfter: 250 });
+    const first = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, { breakAfter: 250 }, { timeoutMs: UPLOAD_TIMEOUT_MS });
     expect(first.body).toMatchObject({ sent: 250, broke: true });
     const early = await api("POST", `${E}/hubs/HUB-07/batches/${cycleId}-B1/complete`);
     expect(early.status).toBe(409);
     expect(early.body.missing).toHaveLength(350);
 
     // The hub reconnects and resumes: only the 350 missing sheets are sent.
-    const resumed = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {});
+    const resumed = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {}, { timeoutMs: UPLOAD_TIMEOUT_MS });
     expect(resumed.body).toMatchObject({ sent: 350, skippedAlreadyThere: 250, broke: false });
     expect(resumed.body.complete.complete).toBe(true);
 
     // Another hub uploads the very same batch, and then does it again.
     for (const attempt of [1, 2]) {
-      const copy = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, { asHubId: "HUB-11", asBatchId: `${cycleId}-B1-copy` });
+      const copy = await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, { asHubId: "HUB-11", asBatchId: `${cycleId}-B1-copy` }, { timeoutMs: UPLOAD_TIMEOUT_MS });
       expect(copy.body).toMatchObject({ sent: 0, broke: false });
       expect(copy.body.skippedAlreadyThere).toBe(attempt === 1 ? 600 : 600);
     }
@@ -98,7 +101,7 @@ describe(`scenarios 8 and 16: ${ILLEGIBLE} unreadable sheets and corrupt files`,
     const people = candidates(1000);
     const batchId = `${cycleId}-B1`;
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-08", batchId, candidates: people, illegible: ILLEGIBLE, corrupt: 2 });
-    const up = await api("POST", `${SIM}/hub/batches/${batchId}/upload`, {});
+    const up = await api("POST", `${SIM}/hub/batches/${batchId}/upload`, {}, { timeoutMs: UPLOAD_TIMEOUT_MS });
     expect(up.body.complete.complete).toBe(true);
 
     // Scoring of readable sheets does not wait for the review queue.
@@ -156,7 +159,7 @@ describe("scenario 15: attendance arrives hours late and out of order", () => {
       { candidateId: d!.candidateId, status: "present", recordedAt: "2027-02-20T04:00:00Z" },
     ]);
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-15", batchId: `${cycleId}-B1`, candidates: [a, b, c, d, e] });
-    await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {});
+    await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {}, { timeoutMs: UPLOAD_TIMEOUT_MS });
     await waitFor(() => progress(cycleId), (p) => scoredFor(p, 1) === 4 && p.sheets.flagged_absent === 1, "4 scored, A flagged", 60_000);
 
     // Hours later the offline centre's records arrive, out of order:

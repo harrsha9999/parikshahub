@@ -141,7 +141,8 @@ export function whatsappRouter(receiptUrl: string): Router {
 export function departmentRouter(publicKeyUrl: string): Router {
   const router = express.Router();
   const down = new Set<string>();
-  const received = new Map<string, Array<{ seq: number; revision: number; type: string; at: number }>>();
+  // Keyed by department and cycle: sequence numbers are gap-free per department within one exam cycle.
+  const received = new Map<string, Array<{ seq: number; revision: number; type: string; cycleId: string; at: number }>>();
   let rejectedBadSignature = 0;
   let key: KeyObject | null = null;
 
@@ -172,10 +173,12 @@ export function departmentRouter(publicKeyUrl: string): Router {
       res.status(401).json({ error: "bad signature" });
       return;
     }
-    const msg = JSON.parse(body) as { seq: number; revision: number; type: string };
-    const list = received.get(code) ?? [];
-    if (!list.some((m) => m.seq === msg.seq)) list.push({ seq: msg.seq, revision: msg.revision, type: msg.type, at: Date.now() });
-    received.set(code, list);
+    const msg = JSON.parse(body) as { seq: number; revision: number; type: string; cycleId: string };
+    const slot = `${code}|${msg.cycleId}`;
+    const list = received.get(slot) ?? [];
+    // A redelivered message (same seq in the same cycle) is acknowledged again but kept once.
+    if (!list.some((m) => m.seq === msg.seq)) list.push({ seq: msg.seq, revision: msg.revision, type: msg.type, cycleId: msg.cycleId, at: Date.now() });
+    received.set(slot, list);
     res.json({ ok: true });
   });
 
@@ -187,7 +190,10 @@ export function departmentRouter(publicKeyUrl: string): Router {
     res.json({ down: [...down] });
   });
   router.get("/_received", (req, res) => {
-    res.json({ received: received.get(String(req.query.code)) ?? [], rejectedBadSignature });
+    const code = String(req.query.code);
+    const cycleId = req.query.cycleId === undefined ? undefined : String(req.query.cycleId);
+    const all = [...received.entries()].filter(([slot]) => slot.startsWith(`${code}|`) && (cycleId === undefined || slot === `${code}|${cycleId}`));
+    res.json({ received: all.flatMap(([, list]) => list), rejectedBadSignature });
   });
   return router;
 }
