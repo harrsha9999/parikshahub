@@ -23,6 +23,9 @@ export async function normalise(tx: PoolClient, cycleId: string, keyVersion: num
     [cycleId],
   );
   const version = vrows[0]!.v;
+  // Scorers have usually just written thousands of rows; without fresh statistics the planner can pick a nested
+  // loop that takes minutes (seen: 50,000 sheets, 6 minutes) instead of a hash join (0.25 s).
+  await tx.query(`analyze scores, sheets`);
 
   const base = `
     with base as (
@@ -99,8 +102,9 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
       inTransaction(pool, async (tx) => {
         const locked = await tx.query<{ ok: boolean }>(`select pg_try_advisory_xact_lock(hashtext('coord:' || $1)) as ok`, [p.cycle_id]);
         if (!locked.rows[0]!.ok) return;
-        const c = await tx.query<{ unread: string; in_review: string; unscored: string }>(
-          `select count(*) filter (where s.status = 'received') as unread,
+        const c = await tx.query<{ read: string; unread: string; in_review: string; unscored: string }>(
+          `select count(*) filter (where s.status = 'read') as read,
+                  count(*) filter (where s.status = 'received') as unread,
                   count(*) filter (where s.status = 'needs_review') as in_review,
                   count(*) filter (where s.status = 'read' and not exists
                      (select 1 from scores x where x.sheet_id = s.id and x.key_version = $2)) as unscored
@@ -115,6 +119,15 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
           await tx.query(
             `update revision_processes set status = 'blocked', blocked_reason = $3, updated_at = $4 where cycle_id = $1 and key_version = $2`,
             [p.cycle_id, p.key_version, reason, clock.now()],
+          );
+          return;
+        }
+        if (Number(c.rows[0]!.read) === 0) {
+          // A key published before any sheet arrived: nothing to normalise yet. Say so once, and wait.
+          await tx.query(
+            `update revision_processes set status = 'blocked', blocked_reason = $3, updated_at = $4
+              where cycle_id = $1 and key_version = $2 and blocked_reason is distinct from $3`,
+            [p.cycle_id, p.key_version, "no answer sheets read yet for this cycle", clock.now()],
           );
           return;
         }
