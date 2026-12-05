@@ -300,7 +300,7 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
       reason: valid
         ? "this is the current admit card"
         : card.status === "superseded"
-          ? `replaced on ${new Date(card.superseded_at).toISOString()}: ${card.superseded_reason}`
+          ? `replaced on ${new Date(card.superseded_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST: ${card.superseded_reason}`
           : "not yet issued",
       version: card.version,
       candidate: { initials: initials(card.full_name), applicationNoEnding: String(card.application_no ?? "").slice(-4) },
