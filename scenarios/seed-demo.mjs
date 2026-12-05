@@ -66,6 +66,40 @@ for (let i = 0; i < REGISTERED; i += 20) {
 }
 log(`${people.length} applicants registered`);
 
+// Every registered candidate gets a photo (a plain coloured square: no real faces in demo data), so their admit
+// cards are built with it.
+const { deflateSync, crc32 } = await import("node:zlib");
+function squarePng(size, rgb) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])) >>> 0);
+    return Buffer.concat([len, Buffer.from(type), data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: size }, () => rgb).flat())]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: size }, () => row)))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+for (const [n, p] of people.entries()) {
+  const res = await fetch(`${URL.registration}/applicants/${p.id}/photo`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: squarePng(120, [60 + (n * 37) % 160, 90 + (n * 53) % 140, 120 + (n * 29) % 120]),
+  });
+  if (!res.ok) throw new Error(`photo upload for ${p.id} answered ${res.status}`);
+}
+log(`${people.length} photos uploaded`);
+
 await call("POST", `${URL.allocation}/cycles/${CYCLE}/centres/generate`, { seed: 2027, centres: 40, districts: 10 });
 await call("POST", `${URL.allocation}/cycles/${CYCLE}/candidates/generate`, { seed: 2027, count: CROWD, districts: 10 });
 // Registered applicants reach allocation through registration's events; give them a moment to arrive.
