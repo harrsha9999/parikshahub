@@ -38,11 +38,12 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
       }
       await tx.query(
         `insert into candidates (id, cycle_id, application_no, district_prefs, needs_ground_floor, needs_scribe,
-                                 applied_at, source_version, full_name)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                 applied_at, source_version, full_name, date_of_birth)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          on conflict (id) do update set
            application_no = excluded.application_no,
            full_name = excluded.full_name,
+           date_of_birth = excluded.date_of_birth,
            district_prefs = excluded.district_prefs,
            needs_ground_floor = excluded.needs_ground_floor,
            needs_scribe = excluded.needs_scribe,
@@ -59,6 +60,7 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
           d.appliedAt,
           message.aggregateVersion,
           d.fullName ?? null,
+          d.dateOfBirth,
         ],
       );
       return;

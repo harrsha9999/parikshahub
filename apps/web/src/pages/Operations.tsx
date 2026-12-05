@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
+/** The staff login for this tab only (sessionStorage), sent as HTTP basic auth on each request. */
+const AUTH_KEY = "ph-staff-auth";
+const authed = (url: string) => {
+  const auth = sessionStorage.getItem(AUTH_KEY);
+  return fetch(url, auth ? { headers: { authorization: `Basic ${auth}` } } : {});
+};
+
 interface Check { invariant: number; name: string; ok: boolean; detail: string; service: string }
 interface Queue { name: string; ready: number; inFlight: number; consumers: number; deadLetter: boolean }
 
@@ -13,16 +20,24 @@ export function Operations() {
   const [error, setError] = useState("");
   const [cycle, setCycle] = useState("");
   const [cycleView, setCycleView] = useState<any>(null);
+  const [needLogin, setNeedLogin] = useState(false);
+  const [user, setUser] = useState("operator");
+  const [password, setPassword] = useState("");
 
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [inv, q] = await Promise.all([fetch("/api/ops/invariants"), fetch("/api/ops/queues")]);
+      const [inv, q] = await Promise.all([authed("/api/ops/invariants"), authed("/api/ops/queues")]);
+      if (inv.status === 401 || q.status === 401) {
+        setNeedLogin(true);
+        return;
+      }
+      setNeedLogin(false);
       if (!inv.ok || !q.ok) throw new Error(`HTTP ${inv.status}/${q.status}`);
       setChecks((await inv.json()).checks);
       setQueues(await q.json());
     } catch (e) {
-      setError(`Could not load: ${(e as Error).message}. Log in as operator (see Demo logins).`);
+      setError(`Could not load: ${(e as Error).message}. Try Refresh in a minute.`);
     }
   }, []);
   useEffect(() => {
@@ -35,9 +50,9 @@ export function Operations() {
     e.preventDefault();
     const c = encodeURIComponent(cycle.trim());
     const [rev, ready, evalRev] = await Promise.all([
-      fetch(`/api/results/cycles/${c}/revisions`).then((r) => r.json()),
-      fetch(`/api/evaluation/internal/cycles/${c}/publication-readiness`).then((r) => r.json()),
-      fetch(`/api/evaluation/cycles/${c}/revisions`).then((r) => r.json()),
+      authed(`/api/results/cycles/${c}/revisions`).then((r) => r.json()),
+      authed(`/api/evaluation/internal/cycles/${c}/publication-readiness`).then((r) => r.json()),
+      authed(`/api/evaluation/cycles/${c}/revisions`).then((r) => r.json()),
     ]);
     setCycleView({ rev, ready, evalRev });
   }
@@ -54,6 +69,24 @@ export function Operations() {
         <button className="secondary" onClick={() => void refresh()}>Refresh</button>
       </div>
       {error && <p className="error">{error}</p>}
+      {needLogin && (
+        <div className="card">
+          <h2>Staff login</h2>
+          <form
+            className="inline"
+            onSubmit={(e) => {
+              e.preventDefault();
+              sessionStorage.setItem(AUTH_KEY, btoa(`${user}:${password}`));
+              setPassword("");
+              void refresh();
+            }}
+          >
+            <label className="field">User<input value={user} onChange={(e) => setUser(e.target.value)} /></label>
+            <label className="field">Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="see Demo logins" /></label>
+            <button type="submit">Log in</button>
+          </form>
+        </div>
+      )}
 
       <div className="grid tiles" style={{ marginBottom: 18 }}>
         <div className="tile"><div className="label">Invariant checks passing</div><div className="value">{checks ? `${passing} / ${checks.length}` : "-"}</div></div>

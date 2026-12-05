@@ -18,6 +18,11 @@
 	handle /verify/* {
 		reverse_proxy allocation:3000
 	}
+	# A candidate's own admit card: status and PDF, with candidate id + date of birth (checked by allocation).
+	handle_path /admit-card/* {
+		rewrite * /public/admit-card{path}
+		reverse_proxy allocation:3000
+	}
 	handle /admit-cards/public-key {
 		reverse_proxy allocation:3000
 	}

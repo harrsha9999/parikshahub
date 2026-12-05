@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AdmitCard } from "./pages/AdmitCard.js";
 import { Logins } from "./pages/Logins.js";
 import { Operations } from "./pages/Operations.js";
 import { ResultLookup } from "./pages/ResultLookup.js";
@@ -9,6 +10,7 @@ import "./styles.css";
 /** A four-page app does not need a routing library: the page is the part of the URL after "#". */
 const PAGES: Record<string, { title: string; group: string; render: () => React.ReactElement }> = {
   "/results": { title: "Check your result", group: "Candidates", render: () => <ResultLookup /> },
+  "/card": { title: "Your admit card", group: "Candidates", render: () => <AdmitCard /> },
   "/verify": { title: "Verify an admit card", group: "Candidates", render: () => <VerifyCard /> },
   "/ops": { title: "Operations console", group: "Board staff", render: () => <Operations /> },
   "/logins": { title: "Demo logins", group: "Board staff", render: () => <Logins /> },

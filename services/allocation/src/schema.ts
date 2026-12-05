@@ -93,6 +93,8 @@ export const candidates = pgTable(
     /** Highest aggregate version seen from registration; older events are ignored. */
     sourceVersion: integer("source_version").notNull().default(0),
     fullName: text("full_name"),
+    /** Lets a candidate open their own admit card (id + date of birth), as with results. */
+    dateOfBirth: text("date_of_birth"),
     /** 0 = no photo yet. Every admit card records the photo version it was built from. */
     photoVersion: integer("photo_version").notNull().default(0),
     photoKey: text("photo_key"),

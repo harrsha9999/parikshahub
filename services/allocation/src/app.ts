@@ -170,6 +170,26 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
     res.json(rows);
   });
 
+  /**
+   * The candidate's own view (public, behind Caddy at /admit-card/*): proves who they are with the date of birth,
+   * like results; a wrong date gets the same answer as an unknown id (invariant 10). Then the same status and PDF.
+   */
+  async function candidateWithDob(candidateId: string, dob: unknown) {
+    if (!/^[0-9a-f-]{36}$/i.test(candidateId) || typeof dob !== "string") throw new NotFound("no admit card for these details");
+    const c = await pool.query(`select 1 from candidates where id = $1 and date_of_birth is not null and date_of_birth = $2`, [candidateId, dob]);
+    if (!c.rowCount) throw new NotFound("no admit card for these details");
+  }
+  app.get("/public/admit-card/:candidateId", async (req, res, next) => {
+    await candidateWithDob(req.params.candidateId, req.query.dob);
+    req.url = `/candidates/${req.params.candidateId}/admit-card`;
+    next("route");
+  });
+  app.get("/public/admit-card/:candidateId/pdf", async (req, res, next) => {
+    await candidateWithDob(req.params.candidateId, req.query.dob);
+    req.url = `/candidates/${req.params.candidateId}/admit-card.pdf`;
+    next("route");
+  });
+
   /** "Where is my admit card?" Status, queue position while it waits, and the version history. */
   app.get("/candidates/:candidateId/admit-card", async (req, res) => {
     const { rows } = await pool.query(

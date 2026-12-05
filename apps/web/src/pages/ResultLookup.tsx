@@ -11,8 +11,12 @@ export function ResultLookup() {
   async function lookup(e: React.FormEvent) {
     e.preventDefault();
     setState({ status: "loading" });
-    const res = await fetch(`/results/${encodeURIComponent(cycle.trim())}/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
-    setState({ status: "done", code: res.status, body: await res.json().catch(() => ({})) });
+    try {
+      const res = await fetch(`/results/${encodeURIComponent(cycle.trim())}/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
+      setState({ status: "done", code: res.status, body: await res.json().catch(() => ({})) });
+    } catch {
+      setState({ status: "done", code: 0, body: {} });
+    }
   }
 
   const r = state.body;
@@ -41,6 +45,9 @@ export function ResultLookup() {
       )}
       {state.status === "done" && state.code === 404 && r?.status !== "not_published" && (
         <div className="card"><p className="error">No result for these details. Check the candidate id and date of birth.</p></div>
+      )}
+      {state.status === "done" && state.code !== 200 && state.code !== 404 && (
+        <div className="card"><p className="error">The result service did not answer (HTTP {state.code || "network error"}). Please try again in a minute.</p></div>
       )}
       {state.status === "done" && state.code === 200 && (
         <>
