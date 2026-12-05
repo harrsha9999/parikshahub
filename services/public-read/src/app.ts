@@ -61,6 +61,17 @@ export function createApp(pool: Pool, cache: Cache | null) {
     return { ...v, now };
   }
 
+  /** Public notices: every revision already visible (by this cycle's clock), with its reason. */
+  app.get("/results/:cycleId/revisions", async (req, res) => {
+    const v = await visibleRevision(req.params.cycleId as string);
+    const { rows } = await pool.query(
+      `select revision, publish_at as "publishAt", reason, rows, changed from result_revisions
+        where cycle_id = $1 and status = 'ready' and revision <= $2 order by revision`,
+      [req.params.cycleId, v.revision ?? 0],
+    );
+    res.json({ revisions: rows, nextPublicationAt: v.nextChangeAt ? new Date(v.nextChangeAt).toISOString() : null });
+  });
+
   /**
    * Result lookup: application id plus date of birth (the date proves it is you). A wrong date of birth gets the
    * same answer as an unknown candidate, so nobody can find out who sat the exam (invariant 10).

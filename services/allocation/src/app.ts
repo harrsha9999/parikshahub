@@ -7,7 +7,7 @@ import { inTransaction, log, newCause, sendJob, withTrace, type Cause, requestEr
 import { QUEUES } from "./config.js";
 import { generateCandidates, generateCentres } from "./generate.js";
 import { checkInvariants } from "./invariants.js";
-import { cardPublicKeyPem, cardVerifyUrl, releaseCards, verifyCardToken } from "./cards.js";
+import { cardPublicKeyPem, cardVerifyUrl, releaseCards, verifyCardToken, reissueAllCards } from "./cards.js";
 import type { Storage } from "@ph/storage";
 
 type Traced = Request & { cause: Cause };
@@ -161,6 +161,25 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
     res.status(202).json(result);
   });
 
+  /** Re-issue every current card in the bulk queue (schedule or layout changed). Old versions show INVALID. */
+  app.post("/cycles/:cycleId/admit-cards/reissue", async (req, res) => {
+    const { reason } = z.object({ reason: z.string().min(5).max(200) }).parse(req.body);
+    const result = await inTransaction(pool, (tx) => reissueAllCards(tx, req.params.cycleId as string, reason, causeOf(req), systemClock));
+    res.status(202).json(result);
+  });
+
+  /** Public notice data: whether admit cards are out for an exam, since when, and how many are ready. */
+  app.get("/public/admit-card-status/:cycleId", async (req, res) => {
+    const { rows } = await pool.query(
+      `select min(issued_at) filter (where version = 1) as "releasedAt",
+              count(*) filter (where status = 'generated')::int as ready,
+              count(*) filter (where status in ('queued', 'generated'))::int as current
+         from admit_cards where cycle_id = $1`,
+      [req.params.cycleId],
+    );
+    res.json({ cycleId: req.params.cycleId, released: rows[0].releasedAt !== null, ...rows[0] });
+  });
+
   app.get("/cycles/:cycleId/admit-cards/progress", async (req, res) => {
     const { rows } = await pool.query(
       `select priority, status, count(*)::int as cards, max(generated_at) as last_generated_at
@@ -215,6 +234,9 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
       status: current.status,
       queue,
       seat: { centreId: current.centre_id, shift: current.shift, seatNo: current.seat_no },
+      centre: (
+        await pool.query(`select name, address, district_code as "districtCode" from centres where id = $1`, [current.centre_id])
+      ).rows[0] ?? null,
       generatedAt: current.generated_at,
       download: current.status === "generated" ? `/candidates/${req.params.candidateId}/admit-card.pdf` : null,
       // The link printed in the card's QR code (not secret: it is on the paper card).

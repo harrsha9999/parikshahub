@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import type { Clock } from "@ph/clock";
 import { sendJob, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
+import { minutesBefore, type ExamSchedule } from "@ph/contracts";
 import { config, QUEUES } from "./config.js";
 
 /**
@@ -53,19 +54,18 @@ export const cardVerifyUrl = (cardId: string, version: number) =>
 
 // ---- PDF -------------------------------------------------------------------------------------------------------
 
-/** Exam timetable for the three shifts (demo values). */
-export const SHIFT_TIMES: Record<number, string> = {
-  1: "Day 1, 10:00 - 12:30",
-  2: "Day 1, 15:00 - 17:30",
-  3: "Day 2, 10:00 - 12:30",
-};
-
 export interface CardContent {
   cardId: string;
   version: number;
+  boardName: string;
+  /** The schedule the board published (cycle.scheduled); null if none yet: the card says the date is to be announced. */
+  schedule: ExamSchedule | null;
+  rollNo: string;
   applicationNo: string;
   fullName: string;
+  dateOfBirth: string | null;
   centreName: string;
+  centreAddress: string | null;
   districtCode: string;
   shift: number;
   seatNo: number;
@@ -75,46 +75,115 @@ export interface CardContent {
   photo: Buffer | null;
 }
 
+/** "2027-02-20" -> "20 February 2027 (Saturday)", the same on every machine. */
+const longDate = (iso: string) =>
+  new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", year: "numeric", weekday: "long", timeZone: "UTC" })
+    .format(new Date(`${iso}T00:00:00Z`))
+    .replace(/^(\w+), (.*)$/, "$2 ($1)");
+
+/** Roll number: centre number, shift and seat, so it is unique within an exam and readable at the gate. */
+export const rollNumber = (centreId: string, shift: number, seatNo: number) =>
+  `${(centreId.match(/C0*(\d+)$/)?.[1] ?? "0").padStart(3, "0")}${shift}${String(seatNo).padStart(4, "0")}`;
+
 /** Draw the card. Same content in, same bytes out (fixed creation date, no random ids). */
 export async function renderCardPdf(c: CardContent): Promise<Buffer> {
-  const qr = await QRCode.toBuffer(cardVerifyUrl(c.cardId, c.version), { type: "png", margin: 1, width: 220 });
+  const verifyUrl = cardVerifyUrl(c.cardId, c.version);
+  const qr = await QRCode.toBuffer(verifyUrl, { type: "png", margin: 1, width: 220 });
   const doc = new PDFDocument({
     size: "A4",
-    margin: 50,
-    info: { Title: `Admit card ${c.applicationNo} v${c.version}`, Author: "ParikshaHub", CreationDate: c.issuedAt },
+    margin: 40,
+    info: { Title: `Admit card ${c.applicationNo} v${c.version}`, Author: c.boardName, CreationDate: c.issuedAt },
   });
   const chunks: Buffer[] = [];
   doc.on("data", (chunk: Buffer) => chunks.push(chunk));
   const done = new Promise<Buffer>((resolve) => doc.on("end", () => resolve(Buffer.concat(chunks))));
+  const L = 40;
+  const W = 515;
+  const slot = c.schedule?.shifts.find((s) => s.shift === c.shift) ?? null;
 
-  doc.fontSize(16).text("Saptagiri State Recruitment Board", { align: "center" });
-  doc.fontSize(12).text("Combined Recruitment Examination - Admit Card", { align: "center" }).moveDown(1.5);
+  // Header
+  doc.rect(L, 40, W, 58).fill("#1e3a8a");
+  doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(15).text(c.boardName, L, 50, { width: W, align: "center" });
+  doc.font("Helvetica").fontSize(10).text(c.schedule?.examName ?? "Recruitment Examination", L, 70, { width: W, align: "center" });
+  doc.font("Helvetica-Bold").fontSize(9).text("ADMIT CARD (e-HALL TICKET)", L, 84, { width: W, align: "center" });
+  doc.fillColor("#000000");
 
-  const top = doc.y;
-  if (c.photo) doc.image(c.photo, 420, top, { fit: [120, 150] });
-  else doc.rect(420, top, 120, 150).stroke().fontSize(9).text("Photo not provided", 432, top + 70);
+  // Candidate details (left) and photo (right)
+  const top = 112;
+  const field = (y: number, label: string, value: string) => {
+    doc.font("Helvetica").fontSize(8).fillColor("#555555").text(label.toUpperCase(), L + 8, y);
+    doc.font("Helvetica-Bold").fontSize(11).fillColor("#000000").text(value, L + 8, y + 10, { width: 360 });
+  };
+  doc.rect(L, top, W, 168).stroke("#9ca3af");
+  field(top + 8, "Roll number", c.rollNo);
+  field(top + 40, "Application number", c.applicationNo);
+  field(top + 72, "Candidate name", c.fullName);
+  field(top + 104, "Date of birth", c.dateOfBirth ? longDate(c.dateOfBirth).replace(/ \(.*\)$/, "") : "-");
+  field(top + 136, "Card", `Version ${c.version}, issued ${c.issuedAt.toISOString().slice(0, 10)}`);
+  const px = L + W - 128;
+  if (c.photo) doc.image(c.photo, px, top + 8, { fit: [116, 116] });
+  else doc.rect(px, top + 8, 116, 116).stroke("#9ca3af").font("Helvetica").fontSize(8).text("Photo not provided", px + 22, top + 62);
+  doc.rect(px, top + 130, 116, 30).stroke("#9ca3af");
+  doc.font("Helvetica").fontSize(7).fillColor("#555555").text("Candidate's signature", px + 4, top + 150).fillColor("#000000");
 
-  doc.fontSize(11).text("", 50, top);
-  const line = (label: string, value: string) => doc.font("Helvetica-Bold").text(`${label}: `, { continued: true }).font("Helvetica").text(value);
-  line("Name", c.fullName);
-  line("Application no", c.applicationNo);
-  line("Centre", `${c.centreName} (${c.districtCode})`);
-  line("Shift", `${c.shift} - ${SHIFT_TIMES[c.shift] ?? ""}`);
-  line("Seat", String(c.seatNo));
-  if (c.scribeRoom) line("Arrangement", "Scribe room, ground floor");
-  else if (c.groundFloor) line("Arrangement", "Ground floor");
-  line("Card", `version ${c.version}`);
+  // Schedule
+  let y = top + 182;
+  doc.font("Helvetica-Bold").fontSize(10).text("EXAMINATION SCHEDULE", L, y);
+  y += 14;
+  const cols = [
+    ["Date", slot ? longDate(slot.date) : "To be announced"],
+    ["Shift", String(c.shift)],
+    ["Reporting time", slot && c.schedule ? minutesBefore(slot.starts, c.schedule.reportingMinutesBefore) : "-"],
+    ["Gate closes", slot && c.schedule ? minutesBefore(slot.starts, c.schedule.gateClosesMinutesBefore) : "-"],
+    ["Exam time", slot ? `${slot.starts} - ${slot.ends}` : "-"],
+  ] as const;
+  const widths = [175, 45, 95, 95, 105];
+  let x = L;
+  cols.forEach(([h, v], i) => {
+    doc.rect(x, y, widths[i]!, 36).stroke("#9ca3af");
+    doc.font("Helvetica").fontSize(7).fillColor("#555555").text(h.toUpperCase(), x + 5, y + 5, { width: widths[i]! - 10 });
+    doc.font("Helvetica-Bold").fontSize(10).fillColor("#000000").text(v, x + 5, y + 17, { width: widths[i]! - 10 });
+    x += widths[i]!;
+  });
 
-  doc.image(qr, 50, top + 190, { width: 150 });
+  // Venue
+  y += 50;
+  doc.font("Helvetica-Bold").fontSize(10).text("EXAMINATION CENTRE", L, y);
+  y += 14;
+  doc.rect(L, y, W, 62).stroke("#9ca3af");
+  doc.font("Helvetica-Bold").fontSize(11).text(`${c.centreName} (District ${c.districtCode})`, L + 8, y + 8, { width: W - 120 });
+  doc.font("Helvetica").fontSize(9).text(c.centreAddress ?? "", L + 8, y + 24, { width: W - 120 });
+  const arrangement = c.scribeRoom ? "Scribe room, ground floor" : c.groundFloor ? "Ground floor" : "Regular";
+  doc.font("Helvetica").fontSize(9).text(`Seat ${c.seatNo}  |  Seating: ${arrangement}`, L + 8, y + 42);
+
+  // QR
+  y += 76;
+  doc.image(qr, L, y, { width: 110 });
+  doc.font("Helvetica-Bold").fontSize(9).text("Verify this card", L + 122, y + 6);
   doc
-    .fontSize(9)
+    .font("Helvetica")
+    .fontSize(8)
     .text(
-      "Scan to verify. This card is valid only if the verification page shows VALID for this version. " +
-        "A card that has been replaced shows INVALID.",
-      220,
-      top + 210,
-      { width: 320 },
+      "Scan the QR code. The card is valid only if the page shows VALID for this version; a replaced card shows INVALID. " +
+        "Centre staff check every card at the gate.",
+      L + 122,
+      y + 20,
+      { width: W - 122 },
     );
+
+  // Instructions
+  y += 124;
+  if (c.schedule && c.schedule.instructions.length > 0) {
+    doc.font("Helvetica-Bold").fontSize(10).text("INSTRUCTIONS TO CANDIDATES", L, y);
+    doc.font("Helvetica").fontSize(8.5).text("", L, y + 14);
+    c.schedule.instructions.forEach((line, i) => doc.text(`${i + 1}. ${line}`, L, undefined, { width: W, paragraphGap: 2 }));
+  }
+  if (c.schedule?.helpdesk) doc.moveDown(0.5).font("Helvetica-Oblique").fontSize(8).text(`Helpdesk: ${c.schedule.helpdesk}`, L);
+
+  // Signature line at the foot of the page
+  doc.font("Helvetica").fontSize(8).fillColor("#555555");
+  doc.text("Invigilator's signature: ____________________", L, 780);
+  doc.text("Candidate's signature (at the centre): ____________________", L + 260, 780);
   doc.end();
   return done;
 }
@@ -124,6 +193,7 @@ export async function renderCardPdf(c: CardContent): Promise<Buffer> {
 interface CardRow {
   id: string;
   cycle_id: string;
+  centre_id: string;
   candidate_id: string;
   version: number;
   status: string;
@@ -134,8 +204,11 @@ interface CardRow {
   issued_at: Date;
   application_no: string | null;
   full_name: string | null;
+  date_of_birth: string | null;
   photo_key: string | null;
   centre_name: string;
+  centre_address: string | null;
+  schedule: ExamSchedule | null;
   district_code: string;
   ground_floor: boolean;
   scribe_room: boolean;
@@ -152,12 +225,13 @@ export async function generateCard(
   clock: Clock,
 ): Promise<"generated" | "skipped"> {
   const { rows } = await tx.query<CardRow>(
-    `select k.*, p.application_no, p.full_name, p.photo_key, c.name as centre_name, c.district_code,
-            s.ground_floor, s.scribe_room
+    `select k.*, p.application_no, p.full_name, p.date_of_birth, p.photo_key, c.name as centre_name,
+            c.address as centre_address, c.district_code, s.ground_floor, s.scribe_room, e.schedule
        from admit_cards k
        join candidates p on p.id = k.candidate_id
        join centres c on c.id = k.centre_id
        join seats s on s.centre_id = k.centre_id and s.shift = k.shift and s.seat_no = k.seat_no
+       left join exam_schedules e on e.cycle_id = k.cycle_id
       where k.id = $1
       for update of k`,
     [cardId],
@@ -169,9 +243,14 @@ export async function generateCard(
   const pdf = await renderCardPdf({
     cardId: card.id,
     version: card.version,
+    boardName: config.boardName,
+    schedule: card.schedule,
+    rollNo: rollNumber(card.centre_id, card.shift, card.seat_no),
     applicationNo: card.application_no ?? "-",
     fullName: card.full_name ?? "Candidate",
+    dateOfBirth: card.date_of_birth,
     centreName: card.centre_name,
+    centreAddress: card.centre_address,
     districtCode: card.district_code,
     shift: card.shift,
     seatNo: card.seat_no,
@@ -275,4 +354,36 @@ export async function reissueCard(
     clock,
   );
   return { cardId: id, version };
+}
+
+/**
+ * Replace every current card of a cycle with a new version in the bulk queue, for example after the exam schedule or
+ * the card layout changed. Old versions become superseded at once (their QR codes show INVALID). Safe to repeat:
+ * each call simply makes the next version.
+ */
+export async function reissueAllCards(tx: PoolClient, cycleId: string, reason: string, cause: Cause, clock: Clock) {
+  const now = clock.now();
+  const old = await tx.query<{ candidate_id: string }>(
+    `update admit_cards set status = 'superseded', superseded_at = $2, superseded_reason = $3
+      where cycle_id = $1 and status in ('queued', 'generated') returning candidate_id`,
+    [cycleId, now, reason],
+  );
+  const inserted = await tx.query<{ id: string; seq: number }>(
+    `insert into admit_cards (id, cycle_id, candidate_id, version, run_id, centre_id, shift, seat_no, photo_version,
+                              status, priority, object_key, issued_at)
+     select gen_random_uuid(), k.cycle_id, k.candidate_id, k.version + 1, k.run_id, k.centre_id, k.shift, k.seat_no,
+            p.photo_version, 'queued', 'bulk',
+            'cards/' || k.cycle_id || '/' || k.candidate_id || '/v' || (k.version + 1) || '.pdf', $2
+       from admit_cards k join candidates p on p.id = k.candidate_id
+      where k.cycle_id = $1 and k.status = 'superseded' and k.superseded_at = $2 and k.candidate_id = any($3::uuid[])
+      order by k.centre_id, k.shift, k.seat_no
+     returning id, seq`,
+    [cycleId, now, old.rows.map((r) => r.candidate_id)],
+  );
+  const ids = inserted.rows.sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => r.id);
+  for (let i = 0; i < ids.length; i += config.bulkBatchSize) {
+    const batch = ids.slice(i, i + config.bulkBatchSize);
+    await sendJob(tx, QUEUES.cardsBulk, { type: "cards.generate_batch", cycleId, aggregateId: batch[0]!, data: { cardIds: batch } }, cause, clock);
+  }
+  return { reissued: ids.length, batches: Math.ceil(ids.length / config.bulkBatchSize) };
 }

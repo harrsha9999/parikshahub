@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { DEMO_SCHEDULE } from "./demo-schedule.mjs";
 /**
  * Demo data, created by `docker compose up` (the one-shot `seed` service). Idempotent: if the demo cycle already has
  * published results it does nothing. Everything goes through the services' own APIs, as a real operator would.
@@ -48,6 +49,8 @@ if (Array.isArray(existing.body) && existing.body.length > 0) {
 
 log(`creating demo cycle ${CYCLE}`);
 await call("POST", `${URL.registration}/cycles`, { id: CYCLE, name: "Combined Recruitment Examination 2027 (demo)" });
+// The board publishes the exam schedule (staff enter this through the API; nothing about it is hard-coded).
+await call("PUT", `${URL.registration}/cycles/${CYCLE}/schedule`, DEMO_SCHEDULE);
 
 const FIRST = ["Aarav", "Ananya", "Arjun", "Divya", "Farhan", "Gayatri", "Harish", "Ishita", "Kiran", "Lakshmi"];
 const LAST = ["Reddy", "Sharma", "Naidu", "Iyer", "Khan", "Rao", "Patel", "Das", "Menon", "Gupta"];

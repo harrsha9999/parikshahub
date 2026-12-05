@@ -1,5 +1,7 @@
 /** Settings, read once from environment variables. Defaults suit `docker compose up` on a laptop. */
 export const config = {
+  /** Printed on the public site and admit cards. */
+  boardName: process.env.BOARD_NAME ?? "Saptagiri State Recruitment Board",
   port: Number(process.env.PORT ?? 3000),
   databaseUrl:
     process.env.DATABASE_URL ?? "postgres://registration:local-service-pw@127.0.0.1:55432/registration",

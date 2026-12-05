@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { causedBy, PermanentError, type Envelope } from "@ph/messaging";
-import { readApplicantRegistered, type ApplicantRegistered } from "@ph/contracts";
+import { readApplicantRegistered, type ApplicantRegistered, examScheduleSchema } from "@ph/contracts";
 import { reissueCard } from "./cards.js";
 
 /**
@@ -25,7 +25,7 @@ const photoUpdatedV1 = z.object({
   photoKey: z.string(),
 });
 
-export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated"] as const;
+export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated", "cycle.scheduled"] as const;
 
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
@@ -62,6 +62,18 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
           d.fullName ?? null,
           d.dateOfBirth,
         ],
+      );
+      return;
+    }
+    case "cycle.scheduled": {
+      // The schedule printed on admit cards. A late, older announcement never replaces a newer one.
+      const d = examScheduleSchema.extend({ cycleId: z.string(), scheduledAt: z.number() }).parse(message.data);
+      const { cycleId, scheduledAt, ...schedule } = d;
+      await tx.query(
+        `insert into exam_schedules (cycle_id, schedule, scheduled_at) values ($1, $2, $3)
+         on conflict (cycle_id) do update set schedule = excluded.schedule, scheduled_at = excluded.scheduled_at
+         where excluded.scheduled_at > exam_schedules.scheduled_at`,
+        [cycleId, JSON.stringify(schedule), scheduledAt],
       );
       return;
     }

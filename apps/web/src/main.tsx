@@ -1,56 +1,101 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { useExams, type Exam } from "./data.js";
 import { AdmitCard } from "./pages/AdmitCard.js";
+import { AnswerKeys } from "./pages/AnswerKeys.js";
+import { Home } from "./pages/Home.js";
 import { Logins } from "./pages/Logins.js";
 import { Operations } from "./pages/Operations.js";
 import { ResultLookup } from "./pages/ResultLookup.js";
 import { VerifyCard } from "./pages/VerifyCard.js";
 import "./styles.css";
 
-/** A four-page app does not need a routing library: the page is the part of the URL after "#". */
-const PAGES: Record<string, { title: string; group: string; render: () => React.ReactElement }> = {
-  "/results": { title: "Check your result", group: "Candidates", render: () => <ResultLookup /> },
-  "/card": { title: "Your admit card", group: "Candidates", render: () => <AdmitCard /> },
-  "/verify": { title: "Verify an admit card", group: "Candidates", render: () => <VerifyCard /> },
-  "/ops": { title: "Operations console", group: "Board staff", render: () => <Operations /> },
-  "/logins": { title: "Demo logins", group: "Board staff", render: () => <Logins /> },
+export interface PageProps { exam: Exam | null }
+
+/** A small app does not need a routing library: the page is the part of the address after "#". */
+const PAGES: Record<string, { title: string; staff?: boolean; render: (p: PageProps) => React.ReactElement }> = {
+  "/": { title: "Home", render: (p) => <Home {...p} /> },
+  "/card": { title: "Admit card", render: (p) => <AdmitCard {...p} /> },
+  "/keys": { title: "Answer key", render: (p) => <AnswerKeys {...p} /> },
+  "/results": { title: "Result", render: (p) => <ResultLookup {...p} /> },
+  "/verify": { title: "Verify a card", render: () => <VerifyCard /> },
+  "/ops": { title: "Operations console", staff: true, render: () => <Operations /> },
+  "/logins": { title: "Demo logins", staff: true, render: () => <Logins /> },
 };
 
 function currentPath() {
-  const p = window.location.hash.replace(/^#/, "").split("?")[0] || "/results";
-  return PAGES[p] ? p : "/results";
+  const p = window.location.hash.replace(/^#/, "").split("?")[0] || "/";
+  return PAGES[p] ? p : "/";
 }
 
 function App() {
   const [path, setPath] = useState(currentPath());
+  const { board, exams, failed } = useExams();
+  const [examId, setExamId] = useState<string | null>(localStorage.getItem("ph-exam"));
   useEffect(() => {
     const onHash = () => setPath(currentPath());
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
-  const groups = [...new Set(Object.values(PAGES).map((p) => p.group))];
+  useEffect(() => {
+    if (exams && exams.length > 0 && !exams.some((e) => e.id === examId)) setExamId(exams[0]!.id);
+  }, [exams, examId]);
+  const exam = exams?.find((e) => e.id === examId) ?? null;
+  const choose = (id: string) => {
+    setExamId(id);
+    localStorage.setItem("ph-exam", id);
+  };
+
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">PH</span> ParikshaHub
-        </div>
-        <nav className="nav">
-          {groups.map((g) => (
-            <div key={g}>
-              <div className="nav-group">{g}</div>
-              {Object.entries(PAGES)
-                .filter(([, p]) => p.group === g)
-                .map(([to, p]) => (
-                  <a key={to} href={`#${to}`} className={to === path ? "active" : ""}>
-                    {p.title}
-                  </a>
+    <div className="app">
+      <header className="masthead">
+        <div className="masthead-inner">
+          <a className="brand" href="#/">
+            <span className="brand-mark">PH</span>
+            <span>
+              <span className="brand-name">{board || "ParikshaHub"}</span>
+              <span className="brand-sub">Recruitment examinations</span>
+            </span>
+          </a>
+          {exams && exams.length > 0 && (
+            <label className="exam-pick">
+              <span>Exam</span>
+              <select value={exam?.id ?? ""} onChange={(e) => choose(e.target.value)}>
+                {exams.map((e) => (
+                  <option key={e.id} value={e.id}>{e.schedule.examName}</option>
                 ))}
-            </div>
-          ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <nav className="topnav">
+          <div className="topnav-inner">
+            {Object.entries(PAGES)
+              .filter(([, p]) => !p.staff)
+              .map(([to, p]) => (
+                <a key={to} href={`#${to}`} className={to === path ? "active" : ""}>{p.title}</a>
+              ))}
+            <span className="spacer" />
+            <span className="staff-label">Board staff</span>
+            {Object.entries(PAGES)
+              .filter(([, p]) => p.staff)
+              .map(([to, p]) => (
+                <a key={to} href={`#${to}`} className={to === path ? "active" : ""}>{p.title}</a>
+              ))}
+          </div>
         </nav>
-      </aside>
-      <main className="main">{PAGES[path]!.render()}</main>
+      </header>
+      <main className="main">
+        {failed && <div className="card"><p className="error">The exam list could not be loaded. Please try again in a minute.</p></div>}
+        {exams && exams.length === 0 && !PAGES[path]!.staff && path !== "/verify" && (
+          <div className="card"><p>No examination has been announced yet.</p></div>
+        )}
+        {PAGES[path]!.render({ exam })}
+      </main>
+      <footer className="footer">
+        {board || "ParikshaHub"} · Candidates never need to log in: use your candidate id and date of birth. ·
+        Admit cards can be checked by anyone through their QR code.
+      </footer>
     </div>
   );
 }

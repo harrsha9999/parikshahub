@@ -1,9 +1,12 @@
 import { useState } from "react";
+import type { PageProps } from "../main.js";
+import { dateTime, useExamNotices } from "../data.js";
 
 /** A candidate checks their result: application id + date of birth (public; served by the read model). */
-export function ResultLookup() {
+export function ResultLookup({ exam }: PageProps) {
+  const [lookups, setLookups] = useState(0);
+  const notices = useExamNotices(exam?.id ?? null, lookups);
   const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
-  const [cycle, setCycle] = useState(params.get("cycle") ?? "");
   const [candidate, setCandidate] = useState(params.get("candidate") ?? "");
   const [dob, setDob] = useState("");
   const [state, setState] = useState<{ status: "idle" | "loading" | "done"; body?: any; code?: number }>({ status: "idle" });
@@ -11,8 +14,9 @@ export function ResultLookup() {
   async function lookup(e: React.FormEvent) {
     e.preventDefault();
     setState({ status: "loading" });
+    setLookups((n) => n + 1);
     try {
-      const res = await fetch(`/results/${encodeURIComponent(cycle.trim())}/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
+      const res = await fetch(`/results/${encodeURIComponent(exam?.id ?? "")}/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
       setState({ status: "done", code: res.status, body: await res.json().catch(() => ({})) });
     } catch {
       setState({ status: "done", code: 0, body: {} });
@@ -20,17 +24,17 @@ export function ResultLookup() {
   }
 
   const r = state.body;
+  if (!exam) return null;
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Check your result</h1>
-          <p>Results appear for everyone at the announced minute. Use your candidate id and date of birth.</p>
+          <p>{exam.schedule.examName}. Results appear for everyone at the announced minute. Use your candidate id and date of birth.</p>
         </div>
       </div>
       <div className="card">
         <form className="inline" onSubmit={lookup}>
-          <label className="field">Exam cycle<input required value={cycle} onChange={(e) => setCycle(e.target.value)} placeholder="cycle id" /></label>
           <label className="field">Candidate id<input required value={candidate} onChange={(e) => setCandidate(e.target.value)} placeholder="from your admit card" /></label>
           <label className="field">Date of birth<input required type="date" value={dob} onChange={(e) => setDob(e.target.value)} /></label>
           <button type="submit" disabled={state.status === "loading"}>{state.status === "loading" ? "Checking..." : "Check"}</button>
@@ -86,6 +90,20 @@ export function ResultLookup() {
             </div>
           )}
         </>
+      )}
+      {notices && (notices.revisions.length > 0 || notices.nextPublicationAt) && (
+        <div className="card">
+          <h2>Result notices</h2>
+          <table>
+            <thead><tr><th>Revision</th><th>Published</th><th>Reason</th><th>Candidates affected</th></tr></thead>
+            <tbody>
+              {notices.revisions.map((v) => (
+                <tr key={v.revision}><td>{v.revision}</td><td>{dateTime(v.publishAt)}</td><td>{v.reason}</td><td>{v.revision === 1 ? "all" : v.changed.toLocaleString("en-IN")}</td></tr>
+              ))}
+              {notices.nextPublicationAt && <tr><td>next</td><td>{dateTime(notices.nextPublicationAt)}</td><td colSpan={2}>Goes live for everyone at this minute</td></tr>}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );

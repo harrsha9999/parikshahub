@@ -29,6 +29,13 @@
       "when": 1796497482441,
       "tag": "0003_candidate_dob",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796502303324,
+      "tag": "0004_schedules_addresses",
+      "breakpoints": true
     }
   ]
 }

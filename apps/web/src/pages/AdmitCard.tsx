@@ -1,7 +1,13 @@
 import { useState } from "react";
+import type { PageProps } from "../main.js";
+import { longDate, minutesBefore, useExamNotices } from "../data.js";
 
-/** A candidate's own admit card: where it is (queue position while generating) and the PDF, with id + date of birth. */
-export function AdmitCard() {
+/**
+ * "Where is my admit card?": the candidate's card status (with queue position while cards are being made), the
+ * schedule for their shift, and the PDF once it is ready. Proved with candidate id + date of birth.
+ */
+export function AdmitCard({ exam }: PageProps) {
+  const notices = useExamNotices(exam?.id ?? null);
   const [candidate, setCandidate] = useState("");
   const [dob, setDob] = useState("");
   const [state, setState] = useState<{ code: number; body: any } | null>(null);
@@ -20,15 +26,21 @@ export function AdmitCard() {
     setLoading(false);
   }
 
+  if (!exam) return null;
+  const s = exam.schedule;
   const c = state?.body;
+  const slot = c?.seat ? s.shifts.find((x) => x.shift === c.seat.shift) : undefined;
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>Your admit card</h1>
-          <p>Where your card is, and the download once it is ready. Use your candidate id and date of birth.</p>
+          <h1>Admit card</h1>
+          <p>{s.examName}. Find where your card is, and download it when it is ready.</p>
         </div>
       </div>
+      {notices?.cards && !notices.cards.released && (
+        <div className="card"><p>Admit cards for this exam have not been released yet. They will appear on the home page.</p></div>
+      )}
       <div className="card">
         <form className="inline" onSubmit={look}>
           <label className="field">Candidate id<input required value={candidate} onChange={(e) => setCandidate(e.target.value)} placeholder="from your application" /></label>
@@ -44,13 +56,24 @@ export function AdmitCard() {
         <div className="card">
           <h2>
             Admit card version {c.version}{" "}
-            <span className={`badge ${c.status === "generated" ? "ok" : "warn"}`}>{c.status === "generated" ? "ready" : "being generated"}</span>
+            <span className={`badge ${c.status === "generated" ? "ok" : "warn"}`}>{c.status === "generated" ? "ready" : "being prepared"}</span>
           </h2>
-          <p>Centre {c.seat.centreId}, shift {c.seat.shift}, seat {c.seat.seatNo}</p>
-          {c.queue && <p className="note">Position {c.queue.position} of {c.queue.waiting} in the queue. Check again shortly.</p>}
-          {c.status === "generated" && <p><a href={`/admit-card/${q().replace("?", "/pdf?")}`} target="_blank" rel="noreferrer">Download the PDF</a></p>}
+          {c.queue && <p className="note">Your card is number {c.queue.position.toLocaleString("en-IN")} of {c.queue.waiting.toLocaleString("en-IN")} in the queue. Check again shortly.</p>}
+          <table className="facts">
+            <tbody>
+              <tr><th>Exam</th><td>{s.examName}</td></tr>
+              <tr><th>Date</th><td>{slot ? longDate(slot.date) : "To be announced"}</td></tr>
+              <tr><th>Shift</th><td>{c.seat.shift}{slot ? `, ${slot.starts}-${slot.ends}` : ""}</td></tr>
+              {slot && <tr><th>Report by</th><td>{minutesBefore(slot.starts, s.reportingMinutesBefore)} (gate closes {minutesBefore(slot.starts, s.gateClosesMinutesBefore)})</td></tr>}
+              <tr><th>Centre</th><td>{c.centre ? <>{c.centre.name} (District {c.centre.districtCode})<div className="note">{c.centre.address}</div></> : c.seat.centreId}</td></tr>
+              <tr><th>Seat</th><td>{c.seat.seatNo}</td></tr>
+            </tbody>
+          </table>
+          {c.status === "generated" && (
+            <p><a className="button" href={`/admit-card/${q().replace("?", "/pdf?")}`} target="_blank" rel="noreferrer">Download admit card (PDF)</a></p>
+          )}
           {c.history.length > 0 && (
-            <p className="note">Earlier cards are no longer valid: {c.history.map((h: any) => `v${h.version} (${h.reason})`).join("; ")}</p>
+            <p className="note">Earlier versions are no longer valid: {c.history.map((h: any) => `v${h.version} (${h.reason})`).join("; ")}</p>
           )}
         </div>
       )}

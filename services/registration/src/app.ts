@@ -4,7 +4,9 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { inTransaction, log, newCause, publishEvent, withTrace, type Cause, requestError } from "@ph/messaging";
+import { examScheduleSchema } from "@ph/contracts";
 import { applicationSchema, registerApplicant } from "./applicants.js";
+import { config } from "./config.js";
 import { Conflict, NotFound } from "./cycles.js";
 import { isValidGatewaySignature } from "./gateway-client.js";
 import { checkInvariants } from "./invariants.js";
@@ -57,6 +59,37 @@ export function createApp(pool: Pool, photos: Storage) {
       [id, body.name, body.feePaise],
     );
     res.status(rowCount ? 201 : 200).json({ id, name: body.name, feePaise: body.feePaise, created: Boolean(rowCount) });
+  });
+
+  /**
+   * Publish (or change) an exam's schedule: staff enter it, it is never hard-coded. Announced as cycle.scheduled so
+   * allocation prints it on admit cards. The exam appears on the public site from then on.
+   */
+  app.put("/cycles/:cycleId/schedule", async (req, res) => {
+    const schedule = examScheduleSchema.parse(req.body);
+    const cycleId = req.params.cycleId as string;
+    const result = await inTransaction(pool, async (tx) => {
+      const now = systemClock.now();
+      const { rowCount } = await tx.query(`update cycles set schedule = $2, scheduled_at = $3 where id = $1`, [cycleId, JSON.stringify(schedule), now]);
+      if (!rowCount) throw new NotFound("no such cycle");
+      await publishEvent(
+        tx,
+        { type: "cycle.scheduled", cycleId, aggregateId: cycleId, data: { cycleId, scheduledAt: now.getTime(), ...schedule } },
+        causeOf(req),
+        systemClock,
+      );
+      return { cycleId, scheduledAt: now };
+    });
+    res.json(result);
+  });
+
+  /** Public: the board and its exams that have a published schedule (no personal data). */
+  app.get("/public/exams", async (_req, res) => {
+    const { rows } = await pool.query(
+      `select id, name, fee_paise as "feePaise", created_at as "openedAt", schedule
+         from cycles where schedule is not null order by created_at desc`,
+    );
+    res.json({ board: config.boardName, exams: rows });
   });
 
   app.get("/cycles/:cycleId", async (req, res) => {

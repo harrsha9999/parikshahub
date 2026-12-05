@@ -96,6 +96,28 @@ export function createApp(pool: Pool, storage: Storage) {
     res.status(202).json(result);
   });
 
+  // ---- public: answer keys (published to candidates so they can check their answers and object) ----
+  app.get("/public/answer-keys/:cycleId", async (req, res) => {
+    const { rows } = await pool.query(
+      `select version, kind, reason, created_at as "publishedAt", current from key_sets where cycle_id = $1 order by version`,
+      [req.params.cycleId],
+    );
+    res.json(rows);
+  });
+
+  /** One key version for one shift: the accepted option(s) per question; dropped questions marked. */
+  app.get("/public/answer-keys/:cycleId/:version/:shift", async (req, res) => {
+    const version = z.coerce.number().int().positive().parse(req.params.version);
+    const shift = z.coerce.number().int().min(1).max(3).parse(req.params.shift);
+    const { rows } = await pool.query(
+      `select question_no as q, accepted, dropped from answer_keys
+        where cycle_id = $1 and key_version = $2 and shift = $3 order by question_no`,
+      [req.params.cycleId, version, shift],
+    );
+    if (rows.length === 0) throw new HttpError(404, "no such answer key");
+    res.json(rows);
+  });
+
   app.get("/cycles/:cycleId/progress", async (req, res) => {
     const cycleId = req.params.cycleId as string;
     const sheets = await pool.query(`select status, count(*)::int as n from sheets where cycle_id = $1 group by status`, [cycleId]);

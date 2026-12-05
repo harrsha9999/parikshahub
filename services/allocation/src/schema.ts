@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -40,6 +41,8 @@ export const centres = pgTable(
     capacity: integer("capacity").notNull(),
     groundFloorSeats: integer("ground_floor_seats").notNull(),
     scribeSeats: integer("scribe_seats").notNull(),
+    /** Printed on the admit card. */
+    address: text("address"),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   },
   (t) => [
@@ -213,3 +216,10 @@ export const seatAssignments = pgTable(
     index("seat_assignments_centre_idx").on(t.runId, t.centreId, t.shift),
   ],
 );
+
+/** The exam schedule as registration announced it (cycle.scheduled): printed on every admit card. Newest wins. */
+export const examSchedules = pgTable("exam_schedules", {
+  cycleId: text("cycle_id").primaryKey(),
+  schedule: jsonb("schedule").notNull(),
+  scheduledAt: bigint("scheduled_at", { mode: "number" }).notNull(),
+});

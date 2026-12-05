@@ -45,18 +45,18 @@ export interface CentreSpec {
 /** Centres plus one row per physical seat per shift (generated inside Postgres with generate_series). */
 export async function generateCentres(tx: PoolClient, cycleId: string, seed: number, spec: CentreSpec) {
   const rnd = seededRandom(seed);
-  const rows: Array<[string, string, string, number, number, number]> = [];
+  const rows: Array<[string, string, string, number, number, number, string]> = [];
   for (let i = 1; i <= spec.centres; i++) {
     const district = districtCode(((i - 1) % spec.districts) + 1);
     const capacity = spec.minSeats + Math.floor(rnd() * (spec.maxSeats - spec.minSeats + 1));
     const scribe = Math.max(2, Math.round(capacity * 0.01));
     const ground = Math.max(4, Math.round(capacity * 0.08));
-    rows.push([`${cycleId}-C${String(i).padStart(3, "0")}`, district, `Exam Centre ${i}`, capacity, ground, scribe]);
+    rows.push([`${cycleId}-C${String(i).padStart(3, "0")}`, district, `Exam Centre ${i}`, capacity, ground, scribe, `Plot ${i}, Exam Road, District ${district}`]);
   }
   await tx.query(
-    `insert into centres (id, cycle_id, district_code, name, capacity, ground_floor_seats, scribe_seats)
-     select id, $1, d, n, cap, g, s
-       from unnest($2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::int[]) as t(id, d, n, cap, g, s)`,
+    `insert into centres (id, cycle_id, district_code, name, capacity, ground_floor_seats, scribe_seats, address)
+     select id, $1, d, n, cap, g, s, adr
+       from unnest($2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::int[], $8::text[]) as t(id, d, n, cap, g, s, adr)`,
     [cycleId, ...transpose(rows)],
   );
   await tx.query(

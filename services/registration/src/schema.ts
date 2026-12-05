@@ -28,6 +28,9 @@ export const cycles = pgTable("cycles", {
   /** How far this cycle's clock is moved from real time. Lets tests jump to a deadline without waiting. */
   clockOffsetMs: bigint("clock_offset_ms", { mode: "number" }).notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The published schedule (exam name, shift dates and times, reporting rules, instructions). Null: not public. */
+  schedule: jsonb("schedule"),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
 });
 
 export const applicants = pgTable(
