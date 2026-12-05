@@ -40,6 +40,9 @@ services:
   # Main database. One Postgres server, six separate databases (one per service), created by infra/postgres/init.sh.
   postgres:
     image: postgres:18-alpine
+    # Every Node process has its own pool (sum of pool sizes ~390, see operations.md); the default limit of 100 ran
+    # out under a burst ("too many clients") and crash-looped a consumer. Pools close idle connections after 10 s.
+    command: ["postgres", "-c", "max_connections=500"]
     environment:
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-admin-pw}
@@ -54,8 +57,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    # Peak 490 MB was measured while writing a 9 lakh allocation; 1 GB leaves headroom.
-    mem_limit: 1g
+    # Peak 490 MB was measured while writing a 9 lakh allocation; 2 GB leaves headroom for 500 connections.
+    mem_limit: 2g
     restart: unless-stopped
 
   # Message broker: carries events between services and holds the job queues for workers.

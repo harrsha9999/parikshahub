@@ -12,6 +12,12 @@
 | Deploy | `ssh … 'cd ~/parikshahub && git pull && sudo docker compose up -d --build'` |
 | Scenario runner on the live system | `ssh … 'cd ~/parikshahub && sudo docker compose run --rm scenario 12'` |
 
+**Database connections.** Each Node process has its own pool sized to its work (public-read API 40, other APIs
+20-30, workers 5-12); together they can open ~390 connections, so Postgres runs with `max_connections=500` and pools
+close idle connections after 10 s. The default of 100 ran out during a scenario burst and crash-looped a consumer
+("too many clients"). `DB_POOL_MAX` overrides a container's pool without a rebuild. In production, put PgBouncer
+(transaction pooling) in front of Postgres instead of raising the limit further.
+
 Only Caddy listens on the internet (80, 443). Postgres, RabbitMQ, Redis and SeaweedFS have no public ports; the
 Azure network security group allows 22, 80 and 443 only. Memory measured with everything idle: about 2.8 GB.
 

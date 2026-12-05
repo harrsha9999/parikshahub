@@ -5,7 +5,9 @@ import pg from "pg";
 
 /** A connection pool to one service's database. */
 export function createPool(connectionString: string, max = 10): pg.Pool {
-  const pool = new pg.Pool({ connectionString, max });
+  // DB_POOL_MAX lets an operator budget connections per container without a rebuild.
+  const override = Number(process.env.DB_POOL_MAX);
+  const pool = new pg.Pool({ connectionString, max: override > 0 ? override : max, idleTimeoutMillis: 10_000 });
   // An idle connection dropping (database restart) must not crash the process; the next query reconnects.
   pool.on("error", () => undefined);
   return pool;
