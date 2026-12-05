@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import express, { type NextFunction, type Request, type Response } from "express";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { log, withTrace } from "@ph/messaging";
+import { log, withTrace, requestError } from "@ph/messaging";
 import { rebuildCycle } from "./projection.js";
 
 /** The small part of a Redis client this service uses; null when Redis is unavailable (lookups still work). */
@@ -153,6 +153,11 @@ export function createApp(pool: Pool, cache: Cache | null) {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const bad = requestError(err);
+    if (bad) {
+      res.status(bad.status).json(bad.body);
+      return;
+    }
     if (err instanceof z.ZodError) res.status(400).json({ error: "invalid request", issues: err.issues });
     else {
       log.error({ err }, "request failed");

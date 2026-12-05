@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, withTrace, type Cause } from "@ph/messaging";
+import { inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { explainChange } from "./explain.js";
 import { decideObjection, decisionSchema, fileObjections, objectionSchema } from "./objections.js";
@@ -311,6 +311,11 @@ export function createApp(pool: Pool, storage: Storage) {
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const bad = requestError(err);
+    if (bad) {
+      res.status(bad.status).json(bad.body);
+      return;
+    }
     if (err instanceof z.ZodError) res.status(400).json({ error: "invalid request", issues: err.issues });
     else if (err instanceof HttpError) res.status(err.status).json({ error: err.message, ...err.extra });
     else {

@@ -6,3 +6,4 @@ export * from "./envelope.js";
 export * from "./log.js";
 export * from "./outbox.js";
 export * from "./schema.js";
+export * from "./http-errors.js";

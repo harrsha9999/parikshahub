@@ -5,16 +5,19 @@ export function AdmitCard() {
   const [candidate, setCandidate] = useState("");
   const [dob, setDob] = useState("");
   const [state, setState] = useState<{ code: number; body: any } | null>(null);
+  const [loading, setLoading] = useState(false);
   const q = () => `${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`;
 
   async function look(e: React.FormEvent) {
     e.preventDefault();
+    setLoading(true);
     try {
       const res = await fetch(`/admit-card/${q()}`);
       setState({ code: res.status, body: await res.json().catch(() => ({})) });
     } catch {
       setState({ code: 0, body: {} });
     }
+    setLoading(false);
   }
 
   const c = state?.body;
@@ -30,7 +33,7 @@ export function AdmitCard() {
         <form className="inline" onSubmit={look}>
           <label className="field">Candidate id<input required value={candidate} onChange={(e) => setCandidate(e.target.value)} placeholder="from your application" /></label>
           <label className="field">Date of birth<input required type="date" value={dob} onChange={(e) => setDob(e.target.value)} /></label>
-          <button type="submit">Show my card</button>
+          <button type="submit" disabled={loading}>{loading ? "Checking..." : "Show my card"}</button>
         </form>
       </div>
       {state && state.code === 404 && <div className="card"><p className="error">No admit card for these details. Check the id and date of birth.</p></div>}

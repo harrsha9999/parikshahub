@@ -86,7 +86,7 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
         `select 1 from admit_cards where candidate_id = $1 and status in ('queued', 'generated') and photo_version < $2`,
         [d.applicantId, d.photoVersion],
       );
-      if (stale.rowCount) await reissueCard(tx, d.applicantId, `photo updated to version ${d.photoVersion}`, null, causedBy(message), systemClock);
+      if (stale.rowCount) await reissueCard(tx, d.applicantId, d.photoVersion === 1 ? "photo added" : `new photo uploaded (photo ${d.photoVersion})`, null, causedBy(message), systemClock);
       return;
     }
     case "applicant.fee_settled": {
