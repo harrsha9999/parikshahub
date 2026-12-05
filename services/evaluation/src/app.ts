@@ -1,0 +1,186 @@
+import { randomUUID } from "node:crypto";
+import express, { type NextFunction, type Request, type Response } from "express";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { systemClock } from "@ph/clock";
+import { inTransaction, log, newCause, withTrace, type Cause } from "@ph/messaging";
+import type { Storage } from "@ph/storage";
+import { checkInvariants } from "./invariants.js";
+import {
+  attendanceSchema,
+  claimReview,
+  closeCentreShift,
+  generateReadSheets,
+  keySetSchema,
+  publishKeySet,
+  recordAttendance,
+  reviewSchema,
+  submitReview,
+} from "./operations.js";
+import { queueScoreAll } from "./scoring.js";
+import { announceBatch, completeBatch, HttpError, receiveSheet } from "./sheets.js";
+
+type Traced = Request & { cause: Cause };
+const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
+const clock = systemClock;
+
+export function createApp(pool: Pool, storage: Storage) {
+  const app = express();
+  app.use(express.json({ limit: "5mb" }));
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const traceId = (req.header("x-trace-id") ?? randomUUID()).slice(0, 64);
+    (req as Traced).cause = newCause(traceId);
+    res.setHeader("x-trace-id", traceId);
+    withTrace({ traceId }, () => next());
+  });
+
+  app.get("/health", async (_req, res) => {
+    await pool.query("select 1");
+    res.json({ ok: true, service: "evaluation" });
+  });
+
+  // ---- scanning hubs: resumable uploads ----
+  const manifestSchema = z.object({
+    cycleId: z.string().min(1),
+    sheets: z
+      .array(z.object({ sheetRef: z.string().min(1).max(80), sha256: z.string().regex(/^[0-9a-fA-F]{64}$/), sizeBytes: z.int().positive() }))
+      .min(1)
+      .max(20_000),
+  });
+
+  /** Announce (or re-announce) a batch's manifest. Answers with the sheets still missing. */
+  app.put("/hubs/:hubId/batches/:batchId", async (req, res) => {
+    const body = manifestSchema.parse(req.body);
+    res.json(await announceBatch(pool, req.params.hubId as string, req.params.batchId as string, body.cycleId, body.sheets, clock));
+  });
+
+  app.get("/hubs/:hubId/batches/:batchId", async (req, res) => {
+    const { rows } = await pool.query(
+      `select b.status, b.sheets_expected, count(i.received_at) as received,
+              count(*) filter (where i.outcome = 'duplicate') as duplicates
+         from upload_batches b join batch_items i on i.hub_id = b.hub_id and i.batch_id = b.batch_id
+        where b.hub_id = $1 and b.batch_id = $2 group by b.hub_id, b.batch_id`,
+      [req.params.hubId, req.params.batchId],
+    );
+    if (!rows[0]) throw new HttpError(404, "no such batch");
+    res.json(rows[0]);
+  });
+
+  app.put(
+    "/hubs/:hubId/batches/:batchId/sheets/:sheetRef",
+    express.raw({ type: "application/octet-stream", limit: "2mb" }),
+    async (req, res) => {
+      const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      const p = req.params as { hubId: string; batchId: string; sheetRef: string };
+      res.json(await receiveSheet(pool, storage, p.hubId, p.batchId, p.sheetRef, bytes, causeOf(req), clock));
+    },
+  );
+
+  app.post("/hubs/:hubId/batches/:batchId/complete", async (req, res) => {
+    res.json(await completeBatch(pool, req.params.hubId as string, req.params.batchId as string, clock));
+  });
+
+  // ---- answer keys and scoring ----
+  app.post("/cycles/:cycleId/key-sets", async (req, res) => {
+    const input = keySetSchema.parse(req.body);
+    res.status(201).json(await publishKeySet(pool, req.params.cycleId as string, input, causeOf(req), clock));
+  });
+
+  /** Queue any readable sheet not yet scored against a key version (safe to repeat). */
+  app.post("/cycles/:cycleId/key-sets/:version/score", async (req, res) => {
+    const result = await inTransaction(pool, (tx) =>
+      queueScoreAll(tx, req.params.cycleId as string, Number(req.params.version), causeOf(req), clock),
+    );
+    res.status(202).json(result);
+  });
+
+  app.get("/cycles/:cycleId/progress", async (req, res) => {
+    const cycleId = req.params.cycleId as string;
+    const sheets = await pool.query(`select status, count(*)::int as n from sheets where cycle_id = $1 group by status`, [cycleId]);
+    const keys = await pool.query(
+      `select k.version, k.kind, k.current, (select count(*)::int from scores x where x.cycle_id = k.cycle_id and x.key_version = k.version) as scored
+         from key_sets k where k.cycle_id = $1 order by k.version`,
+      [cycleId],
+    );
+    const counters = await pool.query(`select sheets_received, duplicate_receipts from cycle_counters where cycle_id = $1`, [cycleId]);
+    const review = await pool.query(`select count(*)::int as open from review_tasks where cycle_id = $1 and status = 'open'`, [cycleId]);
+    res.json({
+      sheets: Object.fromEntries(sheets.rows.map((r) => [r.status, r.n])),
+      keySets: keys.rows,
+      receipts: counters.rows[0] ?? { sheets_received: 0, duplicate_receipts: 0 },
+      reviewOpen: review.rows[0].open,
+    });
+  });
+
+  /** Why a candidate got their marks: per question, against a key version (the current one by default). */
+  app.get("/candidates/:candidateId/marks", async (req, res) => {
+    const { rows } = await pool.query(
+      `select x.key_version, x.shift, x.raw_quarters / 4.0 as raw, x.correct, x.wrong, x.blank, x.dropped_awarded,
+              x.outcome, x.sheet_sha256, k.kind, k.current
+         from scores x join key_sets k on k.cycle_id = x.cycle_id and k.version = x.key_version
+        where x.candidate_id = $1 order by x.key_version`,
+      [req.params.candidateId],
+    );
+    if (!rows[0]) throw new HttpError(404, "no marks for this candidate yet");
+    res.json(rows);
+  });
+
+  /** Quarantined sheets: the people who must act on them see this list (and the alert events). */
+  app.get("/cycles/:cycleId/alerts", async (req, res) => {
+    const { rows } = await pool.query(
+      `select id as sheet_id, sha256, first_hub_id as hub_id, problem, read_at as quarantined_at
+         from sheets where cycle_id = $1 and status in ('quarantined', 'conflict') order by read_at`,
+      [req.params.cycleId],
+    );
+    res.json(rows);
+  });
+
+  // ---- attendance ----
+  app.post("/cycles/:cycleId/attendance", async (req, res) => {
+    const input = attendanceSchema.parse(req.body);
+    res.json(await recordAttendance(pool, req.params.cycleId as string, input, causeOf(req), clock));
+  });
+
+  app.post("/cycles/:cycleId/centres/:centreId/shifts/:shift/close", async (req, res) => {
+    const { expectedRecords } = z.object({ expectedRecords: z.int().nonnegative() }).parse(req.body);
+    await closeCentreShift(pool, req.params.cycleId as string, req.params.centreId as string, Number(req.params.shift), expectedRecords, clock);
+    res.json({ closed: true });
+  });
+
+  // ---- human review ----
+  app.post("/cycles/:cycleId/review/claim", async (req, res) => {
+    const { reviewer } = z.object({ reviewer: z.string().min(1) }).parse(req.body);
+    const sheet = await claimReview(pool, req.params.cycleId as string, reviewer, clock);
+    if (!sheet) {
+      res.status(204).end();
+      return;
+    }
+    res.json(sheet);
+  });
+
+  app.post("/review/:sheetId", async (req, res) => {
+    const input = reviewSchema.parse(req.body);
+    res.json(await submitReview(pool, req.params.sheetId as string, input, causeOf(req), clock));
+  });
+
+  // ---- scale data (operator only) ----
+  app.post("/cycles/:cycleId/synthetic-sheets", async (req, res) => {
+    const { count, seed } = z.object({ count: z.int().min(1).max(1_000_000), seed: z.int().default(1) }).parse(req.body);
+    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, count, seed, clock));
+  });
+
+  app.get("/internal/invariants", async (req, res) => {
+    res.json(await checkInvariants(pool, req.query.cycle as string | undefined));
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof z.ZodError) res.status(400).json({ error: "invalid request", issues: err.issues });
+    else if (err instanceof HttpError) res.status(err.status).json({ error: err.message, ...err.extra });
+    else {
+      log.error({ err }, "request failed");
+      res.status(500).json({ error: "internal error" });
+    }
+  });
+
+  return app;
+}

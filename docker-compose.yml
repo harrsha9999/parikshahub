@@ -127,6 +127,7 @@ services:
       PORT: "4000"
       SERVICE_NAME: simulators
       GATEWAY_CALLBACK_URL: http://registration:3000/payments/gateway-callback
+      EVALUATION_URL: http://evaluation:3000
       GATEWAY_SECRET: ${GATEWAY_SECRET:-local-gateway-secret}
     ports:
       - "127.0.0.1:4000:4000"
@@ -233,6 +234,49 @@ services:
       allocation: { condition: service_healthy }
       seaweedfs: { condition: service_healthy }
 
+  # ---- Evaluation service: sheet uploads, attendance, answer keys, scoring, human review ----------------------
+
+  evaluation:
+    <<: *node
+    command: ["node", "services/evaluation/dist/main.js"]
+    environment: &evaluation-env
+      <<: *s3-env
+      PORT: "3000"
+      SERVICE_NAME: evaluation
+      DATABASE_URL: postgres://evaluation:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/evaluation
+      AMQP_URL: *amqp-url
+    ports:
+      - "127.0.0.1:3003:3000"
+    healthcheck: *node-health
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+
+  # Worker: reads newly uploaded sheets (quarantine, review queue, attendance and duplicate checks).
+  evaluation-ingest:
+    <<: *node
+    command: ["node", "services/evaluation/dist/worker.js"]
+    environment:
+      <<: *evaluation-env
+      SERVICE_NAME: evaluation-ingest
+      WORKER: ingest
+    depends_on:
+      evaluation: { condition: service_healthy }
+
+  # Workers: score sheets against an answer key version. Two copies, so one can be killed mid re-score.
+  scorer:
+    <<: *node
+    command: ["node", "services/evaluation/dist/worker.js"]
+    deploy:
+      replicas: 2
+    environment:
+      <<: *evaluation-env
+      SERVICE_NAME: scorer
+      WORKER: scorer
+    depends_on:
+      evaluation: { condition: service_healthy }
+
   # ---- Tools (start only on request: docker compose run --rm <name>) --------------------------------------------
 
   # The full automated test suite, against the real data stores above.
@@ -247,6 +291,7 @@ services:
       LOG_LEVEL: warn
       REGISTRATION_URL: http://registration:3000
       ALLOCATION_URL: http://allocation:3000
+      EVALUATION_URL: http://evaluation:3000
       SIMULATORS_URL: http://simulators:4000
       DOCKER_SOCKET: /var/run/docker.sock
     # Lets scenario tests kill and restart a worker container (scenario 4). Test-only: this service never runs
@@ -262,6 +307,9 @@ services:
       allocation: { condition: service_healthy }
       allocation-events: { condition: service_started }
       allocator: { condition: service_started }
+      evaluation: { condition: service_healthy }
+      evaluation-ingest: { condition: service_started }
+      scorer: { condition: service_started }
 
 volumes:
   pgdata:
