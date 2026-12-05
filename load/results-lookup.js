@@ -31,6 +31,9 @@ STEPS.forEach((rate, i) => {
   // Declaring a threshold per step makes k6 report that step's numbers separately.
   thresholds[`http_req_duration{step:${name}}`] = ["p(95)<60000"];
   thresholds[`http_req_failed{step:${name}}`] = ["rate<1"];
+  thresholds[`http_reqs{step:${name}}`] = ["count>=0"];
+  // Arrivals k6 could not start because every virtual user was still waiting: the clearest sign of overload.
+  thresholds[`dropped_iterations{scenario:${name}}`] = ["count>=0"];
 });
 
 export const options = { scenarios, thresholds, summaryTrendStats: ["avg", "p(50)", "p(95)", "p(99)", "max"] };
@@ -51,15 +54,18 @@ export default function (data) {
 }
 
 export function handleSummary(data) {
-  const lines = ["", "step         requests   p50 ms   p95 ms   p99 ms   errors"];
+  const lines = ["", "  step   answered   dropped     p50 ms     p95 ms     p99 ms   errors"];
   for (const rate of STEPS) {
     const step = `rps_${rate}`;
     const d = data.metrics[`http_req_duration{step:${step}}`];
     const f = data.metrics[`http_req_failed{step:${step}}`];
     if (!d) continue;
     const v = d.values;
+    const answered = data.metrics[`http_reqs{step:${step}}`]?.values.count ?? 0;
+    const dropped = data.metrics[`dropped_iterations{scenario:${step}}`]?.values.count ?? 0;
+    const ms = (x) => x.toFixed(1).padStart(9);
     lines.push(
-      `${String(rate).padStart(5)}/s   ${String(v.count ?? "").padStart(8)}   ${v["p(50)"].toFixed(1).padStart(6)}   ${v["p(95)"].toFixed(1).padStart(6)}   ${v["p(99)"].toFixed(1).padStart(6)}   ${((f?.values.rate ?? 0) * 100).toFixed(2)}%`,
+      `${String(rate).padStart(5)}/s   ${String(answered).padStart(8)}   ${String(dropped).padStart(7)}  ${ms(v["p(50)"])}  ${ms(v["p(95)"])}  ${ms(v["p(99)"])}   ${((f?.values.rate ?? 0) * 100).toFixed(2)}%`,
     );
   }
   const text = lines.join("\n") + "\n";

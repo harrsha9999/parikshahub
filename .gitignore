@@ -11,7 +11,8 @@ coverage/
 .idea/
 *.pem
 *.key
-load/results/
+load/results/*
+!load/results/.gitkeep
 scenarios/out/
 *.tsbuildinfo
 infra/seaweedfs/s3.server.json
