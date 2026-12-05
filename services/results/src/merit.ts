@@ -61,6 +61,8 @@ export async function buildMerit(tx: PoolClient, cycleId: string, normVersion: n
     total += page.rows.length;
     after = page.rows[page.rows.length - 1]!.candidate_id;
   }
+  // Fresh rows have no planner statistics: without this the ranking self-join below is a nested loop (n x n).
+  await tx.query(`analyze merit_rows`);
   await tx.query(
     `update merit_rows m set rank = r.rank
        from (select candidate_id,
@@ -91,6 +93,8 @@ export async function writeRevisionRows(tx: PoolClient, cycleId: string, revisio
       where m.cycle_id = $1 and m.norm_version = $3`,
     [cycleId, revision, normVersion, JSON.stringify(depts)],
   );
+  // The revision diff joins these fresh rows against the previous revision: give the planner real row counts.
+  await tx.query(`analyze revision_rows`);
 }
 
 /** SHA-256 over every row, in rank order: the fingerprint of exactly what a revision publishes. */
