@@ -87,9 +87,8 @@ async function waitForSmsSlot(redis: RedisClientType) {
  */
 export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Channel, notificationIds: string[]) {
   let sent = 0;
-  // Up to 20 at once per worker: one at a time gave a few dozen messages a second, and result day needs ~400/s on
-  // WhatsApp. Safe: each message is claimed in the database before it is sent (never twice on a channel), and SMS
-  // still waits for a slot in the shared 95/s counter.
+  // WhatsApp: up to 20 at once per worker. One at a time gave a few dozen messages a second, and result day needs
+  // ~400/s on WhatsApp. Safe: each message is claimed in the database before it is sent (never twice on a channel).
   const queue = [...notificationIds];
   const one = async (id: string) => {
     const claim = await pool.query<{ phone: string; text: string }>(
@@ -129,7 +128,9 @@ export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Cha
     }
   };
   await Promise.all(
-    Array.from({ length: Math.min(20, queue.length) }, async () => {
+    // SMS stays one at a time per worker: it is capped at 95/s anyway, and many requests in flight can cross into the
+    // vendor's next second together and be refused over its 100/s limit (seen: 14 of 1,900).
+    Array.from({ length: Math.min(channel === "sms" ? 1 : 20, queue.length) }, async () => {
       for (let id = queue.shift(); id !== undefined; id = queue.shift()) await one(id);
     }),
   );

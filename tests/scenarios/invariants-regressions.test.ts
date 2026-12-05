@@ -106,6 +106,22 @@ describe("invariant 10: a result needs its date of birth", () => {
   });
 });
 
+describe("invariant 7: two publications requested at the same moment", () => {
+  it("creates exactly one new revision; the other request is refused", async () => {
+    const cycleId = newCycle("race");
+    await api("POST", `${E}/cycles/${cycleId}/synthetic-sheets`, { count: 40, seed: SEED });
+    await publishKey(cycleId, "revised");
+    await normalised(cycleId, 1);
+    const publishAt = new Date(Date.now() + 60_000).toISOString();
+    const both = await Promise.all(
+      [0, 1].map(() => api("POST", `${RES}/cycles/${cycleId}/publications`, { publishAt, reason: "first publication" })),
+    );
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    const revs = (await api("GET", `${RES}/cycles/${cycleId}/revisions`)).body;
+    expect(revs).toHaveLength(1);
+  });
+});
+
 describe("invariant 4 under random sequences of upload actions", () => {
   it("no sheet is lost or stored twice, whatever order hubs announce, upload, repeat and damage (seeded)", async () => {
     const action = fc.record({

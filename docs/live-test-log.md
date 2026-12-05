@@ -50,3 +50,22 @@ Bug 3 is an operating rule: on the live server, run the scenario runner without 
 ## The 18 scenarios on the live server
 
 Running: `sudo docker compose run --rm scenario all --seed 42`. Results below when finished.
+
+## Database checks (DBeaver)
+
+DBeaver has a connection **ParikshaHub (local)**: localhost:55432, user `admin`, one database per service. Open
+`docs/sql-checks.sql` in DBeaver's SQL editor, pick the database named above each block, and run each query. Every
+query marked VIOLATIONS must return no rows. On 6 December all 21 returned none locally.
+
+## Extra cases (beyond the 18 scenarios)
+
+| # | Case | Expected | How to run |
+|---|---|---|---|
+| E1 | Malformed requests to every endpoint (bad ids, empty and broken JSON) | 4xx with a reason, never 500 | `python3 scripts/probe-bad-input.py [base URL]`. Found 37 answering 500; fixed |
+| E2 | Two publications requested at the same moment | one revision; the other refused (409) | regression test |
+| E3 | Results on a provisional key, with an announced sheet missing, or a centre with no attendance | refused by the gate | regression test |
+| E4 | Second centre cancellation | nobody moved into the first cancelled centre | property test, 200 random sequences |
+| E5 | Hub uploads in random order, repeated, damaged | no sheet lost or stored twice; each scored once | regression test, 15 random sequences |
+| E6 | Department login reads another department's feed | 403 | regression test; live test A2 |
+| E7 | Phone number arrives after the result news | news kept and sent when it arrives | regression test |
+| E8 | Expired review claim | refused | regression test |
