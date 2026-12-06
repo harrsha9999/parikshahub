@@ -416,14 +416,24 @@ export async function cardSnapshots(db: { query: PoolClient["query"] }, where: s
   const { rows } = await db.query(
     `select k.id, k.cycle_id, k.candidate_id, k.version, k.status, k.priority, k.seq, k.centre_id, c.name as centre_name,
             c.address as centre_address, c.district_code, k.shift, k.seat_no, k.issued_at, k.generated_at,
-            k.superseded_at, k.superseded_reason, k.object_key, p.full_name, p.application_no, p.date_of_birth
+            k.superseded_at, k.superseded_reason, k.object_key, p.full_name, p.application_no, p.date_of_birth, e.schedule
        from admit_cards k
        join centres c on c.id = k.centre_id
        left join candidates p on p.id = k.candidate_id
+       left join exam_schedules e on e.cycle_id = k.cycle_id
       where ${where}`,
     params,
   );
-  return rows.map((r: any) => ({
+  return rows.map((r: any) => {
+    const sched = r.schedule as ExamSchedule | null;
+    const slot = sched?.shifts.find((s) => s.shift === r.shift) ?? null;
+    return {
+    examName: sched?.examName ?? null,
+    examDate: slot?.date ?? null,
+    examStarts: slot?.starts ?? null,
+    examEnds: slot?.ends ?? null,
+    reportBy: slot && sched ? minutesBefore(slot.starts, sched.reportingMinutesBefore) : null,
+    gateCloses: slot && sched ? minutesBefore(slot.starts, sched.gateClosesMinutesBefore) : null,
     cardId: r.id as string,
     cycleId: r.cycle_id as string,
     candidateId: r.candidate_id as string,
@@ -446,7 +456,8 @@ export async function cardSnapshots(db: { query: PoolClient["query"] }, where: s
     initials: initialsOf(r.full_name),
     applicationNoEnding: String(r.application_no ?? "").slice(-4),
     dateOfBirth: (r.date_of_birth as string | null) ?? null,
-  }));
+    };
+  });
 }
 
 export const initialsOf = (name: string | null) =>

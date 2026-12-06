@@ -21,6 +21,49 @@ interface Visible {
   expiresAt: number;
 }
 
+interface VerifyBody {
+  valid: boolean;
+  status?: string;
+  reason: string;
+  version?: number;
+  candidate?: { initials: string; applicationNoEnding: string };
+  centre?: string;
+  shift?: number;
+  exam?: { name: string; date: string | null; starts: string | null; ends: string | null; reportBy: string | null; gateCloses: string | null } | undefined;
+  issuedAt?: string | undefined;
+}
+
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** The page a phone shows after scanning the QR code on an admit card. Initials only: no name, no date of birth. */
+function verifyPage(b: VerifyBody): string {
+  const row = (k: string, v: unknown) => (v ? `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>` : "");
+  const day = b.exam?.date ? new Date(`${b.exam.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" }) : null;
+  const checked = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+  const details = b.centre
+    ? `<table>${row("Exam", b.exam?.name)}${row("Exam date", day)}${row("Shift", b.shift ? `${b.shift}${b.exam?.starts ? `, ${b.exam.starts} to ${b.exam.ends}` : ""}` : null)}
+       ${row("Report by", b.exam?.reportBy)}${row("Gate closes", b.exam?.gateCloses)}${row("Exam centre", b.centre)}
+       ${row("Candidate", b.candidate ? `${b.candidate.initials} (application number ends ${b.candidate.applicationNoEnding})` : null)}
+       ${row("Card version", b.version)}${row("Issued", b.issuedAt)}</table>`
+    : "";
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admit card check</title><style>
+body{margin:0;font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f5f9;color:#1b1f33}
+main{max-width:520px;margin:0 auto;padding:16px}
+.banner{border-radius:14px;padding:22px 18px;text-align:center;color:#fff;background:${b.valid ? "#0e8a4f" : "#c0392b"}}
+.banner b{display:block;font-size:30px;letter-spacing:.5px}.banner span{font-size:15px;opacity:.95}
+.card{background:#fff;border-radius:14px;margin-top:14px;padding:6px 16px 12px;box-shadow:0 1px 3px #0001}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:#5a607a;font-weight:500;padding:10px 12px 10px 0;width:38%;vertical-align:top}
+td{padding:10px 0;font-weight:600}tr+tr{border-top:1px solid #eceef5}
+p.note{font-size:13px;color:#5a607a;margin:14px 4px}
+</style></head><body><main>
+<div class="banner"><b>${b.valid ? "VALID ADMIT CARD" : "NOT VALID"}</b><span>${esc(b.reason)}</span></div>
+${details ? `<div class="card">${details}</div>` : ""}
+<p class="note">Checked on ${esc(checked)} IST. This page confirms the board issued this card and whether it is still the current version.
+Compare the details with the printed card and the candidate's photo ID. Only initials are shown here, never the full name or date of birth.</p>
+</main></body></html>`;
+}
+
 export function createApp(pool: Pool, cache: Cache | null, cardFiles: Storage | null = null) {
   const app = express();
   app.use(express.json());
@@ -226,35 +269,38 @@ export function createApp(pool: Pool, cache: Cache | null, cardFiles: Storage | 
    * this copy says whether that version is still the valid one. Only masked details are shown.
    */
   app.get("/verify/:token", async (req, res) => {
+    // A phone's camera opens this in a browser (Accept: text/html): show a readable page. Programs get the JSON.
+    const answer = (status: number, body: VerifyBody) => {
+      res.setHeader("cache-control", "no-store");
+      if ((req.headers.accept ?? "").includes("text/html")) res.status(status).type("html").send(verifyPage(body));
+      else res.status(status).json(body);
+    };
     const publicKey = await cardKey(pool);
-    if (!publicKey) {
-      res.status(503).json({ valid: false, reason: "the verification key is not available yet; try again shortly" });
-      return;
-    }
+    if (!publicKey) return answer(503, { valid: false, reason: "the verification key is not available yet; try again shortly" });
     const claim = checkToken(req.params.token as string, publicKey);
-    if (!claim) {
-      res.status(400).json({ valid: false, reason: "this QR code was not issued by the board (signature check failed)" });
-      return;
-    }
+    if (!claim) return answer(400, { valid: false, reason: "this QR code was not issued by the board (signature check failed)" });
     const { rows } = await pool.query(`select * from cards where card_id = $1 and version = $2`, [claim.cardId, claim.version]);
     const card = rows[0];
-    if (!card) {
-      res.status(404).json({ valid: false, reason: "no such card" });
-      return;
-    }
+    if (!card) return answer(404, { valid: false, reason: "no such card" });
     const valid = card.status === "generated";
-    res.json({
+    const ist = (d: Date | string | null) =>
+      d ? new Date(d).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : null;
+    answer(200, {
       valid,
       status: card.status,
       reason: valid
         ? "this is the current admit card"
         : card.status === "superseded"
-          ? `replaced on ${new Date(card.superseded_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST: ${card.superseded_reason}`
+          ? `replaced on ${ist(card.superseded_at)} IST: ${card.superseded_reason}`
           : "not yet issued",
       version: card.version,
       candidate: { initials: card.initials, applicationNoEnding: card.application_no_ending },
       centre: `${card.centre_name} (${card.district_code})`,
       shift: card.shift,
+      exam: card.exam_name
+        ? { name: card.exam_name, date: card.exam_date, starts: card.exam_starts, ends: card.exam_ends, reportBy: card.report_by, gateCloses: card.gate_closes }
+        : undefined,
+      issuedAt: ist(card.issued_at) ?? undefined,
     });
   });
 

@@ -1,10 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { dateTime, useExamNotices } from "../data.js";
 
 /** A candidate checks their result: application id + date of birth (public; served by the read model). */
 export function ResultLookup({ exam }: PageProps) {
   const [lookups, setLookups] = useState(0);
+  // Department names, so "RDPR" can say what it is on hover (a nicety: the code alone still shows if this fails).
+  const [departments, setDepartments] = useState<Record<string, { name: string; posts: number }>>({});
+  useEffect(() => {
+    if (!exam) return;
+    void fetch(`/public/departments/${encodeURIComponent(exam.id)}`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows: Array<{ code: string; name: string; posts: number }>) =>
+        setDepartments(Object.fromEntries(rows.map((d) => [d.code, { name: d.name, posts: d.posts }]))))
+      .catch(() => undefined);
+  }, [exam?.id]);
   const notices = useExamNotices(exam?.id ?? null, lookups);
   const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
   const [candidate, setCandidate] = useState(params.get("candidate") ?? "");
@@ -17,7 +27,14 @@ export function ResultLookup({ exam }: PageProps) {
     setLookups((n) => n + 1);
     try {
       const res = await fetch(`/results/${encodeURIComponent(exam?.id ?? "")}/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
-      setState({ status: "done", code: res.status, body: await res.json().catch(() => ({})) });
+      const body = await res.json().catch(() => ({}));
+      // A real applicant with no result row: say why, instead of "check your details".
+      let applicant = null;
+      if (res.status === 404 && body?.status !== "not_published") {
+        const a = await fetch(`/public/applicants/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`).catch(() => null);
+        if (a?.ok) applicant = await a.json();
+      }
+      setState({ status: "done", code: res.status, body: { ...body, applicant } });
     } catch {
       setState({ status: "done", code: 0, body: {} });
     }
@@ -48,7 +65,18 @@ export function ResultLookup({ exam }: PageProps) {
         </div>
       )}
       {state.status === "done" && state.code === 404 && r?.status !== "not_published" && (
-        <div className="card"><p className="error">No result for these details. Check the candidate id and date of birth.</p></div>
+        state.body?.applicant ? (
+          <div className="card">
+            <h2>{state.body.applicant.fullName}: no result</h2>
+            <p className="note">
+              Your application ({state.body.applicant.applicationNo}) is on record, but you have no result in this exam: results
+              cover only candidates who were given a seat and sat the exam, and no seat was allocated to you (your application came
+              after seats were allocated). See the Admit card page for your status.
+            </p>
+          </div>
+        ) : (
+          <div className="card"><p className="error">No result for these details. Check the candidate id and date of birth.</p></div>
+        )
       )}
       {state.status === "done" && state.code !== 200 && state.code !== 404 && (
         <div className="card"><p className="error">The result service did not answer (HTTP {state.code || "network error"}). Please try again in a minute.</p></div>
@@ -68,7 +96,9 @@ export function ResultLookup({ exam }: PageProps) {
               <div><div className="k">Normalised marks</div><div className="v">{r.normalisedMarks.toFixed(2)}</div></div>
               <div><div className="k">Raw marks</div><div className="v">{r.rawMarks.toFixed(2)}</div></div>
               <div><div className="k">Wrong answers</div><div className="v">{r.wrongAnswers}</div></div>
-              <div><div className="k">Selected for</div><div className="v">{r.selectedFor ?? "-"}</div></div>
+              <div><div className="k">Selected for</div><div className="v">{r.selectedFor ? (
+                <span className="tip" tabIndex={0} data-tip={departments[r.selectedFor] ? `${departments[r.selectedFor]!.name}: you are selected for one of its ${departments[r.selectedFor]!.posts} posts` : "The department you are selected for"}>{r.selectedFor}</span>
+              ) : "-"}</div></div>
             </div>
           </div>}
           {r.changes.length > 0 && (

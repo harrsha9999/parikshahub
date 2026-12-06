@@ -12,6 +12,7 @@ import { isValidGatewaySignature } from "./gateway-client.js";
 import { checkInvariants } from "./invariants.js";
 import { applyGatewayVerdict, startPayment } from "./payments.js";
 import { updatePhoto } from "./photos.js";
+import { applicationPdf, receiptPdf } from "./receipts.js";
 import type { Storage } from "@ph/storage";
 
 type Traced = Request & { cause: Cause; rawBody?: Buffer };
@@ -227,6 +228,27 @@ export function createApp(pool: Pool, photos: Storage) {
       [a.id],
     );
     res.json({ ...rows[0], orders: orders.rows, objections: objections.rows });
+  });
+
+  /** The application as a PDF the candidate can keep. */
+  app.get("/public/applicants/:id/application.pdf", async (req, res) => {
+    const a = await ownApplicant(req.params.id, req.query.dob);
+    const site = await currentSettings();
+    const bytes = await applicationPdf(pool, a.id, site);
+    res.type("application/pdf").setHeader("content-disposition", `attachment; filename="application-${a.id.slice(0, 8)}.pdf"`);
+    res.setHeader("cache-control", "no-store");
+    res.send(bytes);
+  });
+
+  /** The payment receipt (exam fee, any objection fees, or the waiver) as a PDF; 404 until something is paid or waived. */
+  app.get("/public/applicants/:id/receipt.pdf", async (req, res) => {
+    const a = await ownApplicant(req.params.id, req.query.dob);
+    const site = await currentSettings();
+    const bytes = await receiptPdf(pool, a.id, site);
+    if (!bytes) throw new NotFound("nothing has been paid or waived yet");
+    res.type("application/pdf").setHeader("content-disposition", `attachment; filename="receipt-${a.id.slice(0, 8)}.pdf"`);
+    res.setHeader("cache-control", "no-store");
+    res.send(bytes);
   });
 
   app.post("/public/applicants/:id/photo", express.raw({ type: ["image/jpeg", "image/png"], limit: "400kb" }), async (req, res) => {

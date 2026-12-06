@@ -31,6 +31,21 @@ export async function mine(who: Who, path = "", init: RequestInit = {}) {
   return { status: res.status, body };
 }
 
+/** Fetch a PDF the candidate is allowed to have and save it as a file (the date of birth never sits in the page address). */
+export async function downloadPdf(who: Who, path: string, filename: string): Promise<string | null> {
+  const res = await fetch(`/public/applicants/${encodeURIComponent(who.id)}${path}?dob=${encodeURIComponent(who.dob)}`);
+  if (!res.ok) return res.status === 404 ? "There is nothing to download yet." : `The download failed (HTTP ${res.status}).`;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  return null;
+}
+
 export const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN")}`;
 
 /** Read a validation error from the API ({error, issues}) as one sentence. */

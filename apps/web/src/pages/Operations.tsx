@@ -72,7 +72,7 @@ export function Operations() {
         <button className="secondary" onClick={() => void refresh()}>Refresh</button>
       </div>
       {error && <p className="error">{error}</p>}
-      {needLogin && <StaffLogin role="admin" onDone={() => void refresh()} />}
+      {needLogin && <StaffLogin roles={["admin"]} probe="/api/ops/queues" onDone={() => void refresh()} />}
 
       <div className="grid tiles" style={{ marginBottom: 18 }}>
         <div className="tile"><div className="label">Invariant checks passing</div><div className="value">{checks ? `${passing} / ${checks.length}` : "-"}</div></div>

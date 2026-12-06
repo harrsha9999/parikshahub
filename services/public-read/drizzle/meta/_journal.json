@@ -15,6 +15,13 @@
       "when": 1796543992546,
       "tag": "0001_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796570289322,
+      "tag": "0002_card_exam_info",
+      "breakpoints": true
     }
   ]
 }

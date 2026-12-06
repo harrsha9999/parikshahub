@@ -277,6 +277,15 @@ describe("admit card read model: status, PDF and QR checks keep working with all
       expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe("%PDF-");
       const verify = await api("GET", `${PUB}/verify/${token}`);
       expect(verify.body).toMatchObject({ valid: true, version: card.version });
+      // A phone's browser (Accept: text/html) gets a readable page, never raw JSON.
+      const page = await fetch(`${PUB}/verify/${token}`, { headers: { accept: "text/html,application/xhtml+xml" } });
+      const html = await page.text();
+      expect(page.headers.get("content-type")).toContain("text/html");
+      expect(html).toContain("VALID ADMIT CARD");
+      expect(html).toContain(card.initials);
+      expect(html).not.toContain(card.dateOfBirth);
+      const forgedPage = await (await fetch(`${PUB}/verify/${token.slice(0, -3)}abc`, { headers: { accept: "text/html" } })).text();
+      expect(forgedPage).toContain("NOT VALID");
       const forged = await api("GET", `${PUB}/verify/${token.slice(0, -3)}abc`);
       expect(forged.body.valid).toBe(false);
     } finally {

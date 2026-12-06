@@ -56,7 +56,7 @@ export function Review({ exam }: PageProps) {
     } else setMsg(res.status === 409 ? "Your claim on this sheet expired and it went back to the queue. Take the next sheet." : `Not saved (HTTP ${res.status}): ${body.error ?? ""}`);
   }
 
-  if (needLogin) return <StaffLogin role="expert" onDone={() => setNeedLogin(false)} />;
+  if (needLogin) return <StaffLogin roles={["expert", "admin"]} probe="/api/evaluation/cycles/demo-2027/alerts" onDone={() => setNeedLogin(false)} />;
   return (
     <>
       <div className="page-head">

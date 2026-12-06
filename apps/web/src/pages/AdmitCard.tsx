@@ -12,14 +12,21 @@ export function AdmitCard({ exam }: PageProps) {
   const [dob, setDob] = useState("");
   const [state, setState] = useState<{ code: number; body: any } | null>(null);
   const [loading, setLoading] = useState(false);
+  // Someone who applied but has no card (yet): their own application record, to say where they stand.
+  const [applicant, setApplicant] = useState<any>(null);
   const q = () => `${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`;
 
   async function look(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     try {
+      setApplicant(null);
       const res = await fetch(`/admit-card/${q()}`);
       setState({ code: res.status, body: await res.json().catch(() => ({})) });
+      if (res.status === 404) {
+        const a = await fetch(`/public/applicants/${encodeURIComponent(candidate.trim())}?dob=${encodeURIComponent(dob)}`);
+        if (a.ok) setApplicant(await a.json());
+      }
     } catch {
       setState({ code: 0, body: {} });
     }
@@ -48,7 +55,28 @@ export function AdmitCard({ exam }: PageProps) {
           <button type="submit" disabled={loading}>{loading ? "Checking..." : "Show my card"}</button>
         </form>
       </div>
-      {state && state.code === 404 && <div className="card"><p className="error">No admit card for these details. Check the id and date of birth.</p></div>}
+      {state && state.code === 404 && !applicant && <div className="card"><p className="error">No admit card for these details. Check the id and date of birth.</p></div>}
+      {state && state.code === 404 && applicant && (
+        <div className="card">
+          <h2>{applicant.fullName}: application received</h2>
+          <table className="facts">
+            <tbody>
+              <tr><th>Application number</th><td>{applicant.applicationNo}</td></tr>
+              <tr><th>Exam</th><td>{applicant.examName}</td></tr>
+              <tr><th>Exam fee</th><td>{applicant.feeStatus === "paid" ? "Paid" : applicant.feeStatus === "waived" ? "Waived" : applicant.waiverStatus === "claimed" ? "Due (your waiver claim is being checked)" : "Due"}</td></tr>
+              <tr><th>Photo</th><td>{applicant.photoVersion > 0 ? "Uploaded" : "Not uploaded yet"}</td></tr>
+              <tr><th>Admit card</th><td><strong>Not issued yet: no exam seat has been allocated to you</strong></td></tr>
+            </tbody>
+          </table>
+          <p className="note">
+            {applicant.feeStatus === "pending"
+              ? "Pay the exam fee first (Apply, My application). Seats are only allocated to applicants whose fee is settled."
+              : notices?.cards?.released
+                ? "Admit cards for this exam were released after seats were allocated, and your application came after that. The board adds later applicants in a further allocation run; your card will appear here as soon as you are given a seat."
+                : "Admit cards are made once the board allocates exam centres. Your application is complete; check back after the cards are released."}
+          </p>
+        </div>
+      )}
       {state && state.code !== 200 && state.code !== 404 && (
         <div className="card"><p className="error">The service did not answer (HTTP {state.code || "network error"}). Please try again in a minute.</p></div>
       )}

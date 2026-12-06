@@ -23,26 +23,52 @@ export function signOut() {
   sessionStorage.removeItem(KEY);
 }
 
-export function StaffLogin({ onDone, role }: { onDone: () => void; role: string }) {
-  const [user, setUser] = useState(role);
+/**
+ * The staff sign-in. It checks the login against `probe` (a page this role may read) before going on, so a wrong
+ * password says so instead of silently doing nothing. The user name is picked from the roles this page accepts.
+ */
+export function StaffLogin({ onDone, roles, probe }: { onDone: () => void; roles: string[]; probe: string }) {
+  const [user, setUser] = useState(roles[0]!);
   const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   return (
     <div className="card">
       <h2>Staff sign-in</h2>
-      <p className="note">This page is for the board's {role} login. Candidates do not need to sign in anywhere.</p>
+      <p className="note">
+        This page is for board staff. Choose your user name ({roles.join(" or ")}) and enter its password. Candidates do not need to sign in anywhere.
+      </p>
       <form
         className="inline"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
+          setError("");
+          setBusy(true);
           sessionStorage.setItem(KEY, btoa(`${user}:${password}`));
-          setPassword("");
-          onDone();
+          const res = await staffFetch(probe).catch(() => null);
+          setBusy(false);
+          if (res && res.ok) {
+            setPassword("");
+            onDone();
+            return;
+          }
+          sessionStorage.removeItem(KEY);
+          setError(
+            !res ? "Could not reach the server. Try again in a moment."
+              : res.status === 401 || res.status === 403 ? "That user name and password were not accepted for this page. Check the password for this user name."
+              : `The server answered HTTP ${res.status}. Try again in a moment.`,
+          );
         }}
       >
-        <label className="field">User<input value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username" /></label>
-        <label className="field">Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
-        <button type="submit">Sign in</button>
+        <label className="field">User name
+          <select value={user} onChange={(e) => setUser(e.target.value)} autoComplete="username">
+            {roles.map((r) => <option key={r}>{r}</option>)}
+          </select>
+        </label>
+        <label className="field">Password<input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
+        <button type="submit" disabled={busy}>{busy ? "Checking..." : "Sign in"}</button>
       </form>
+      {error && <p className="error" role="alert">{error}</p>}
     </div>
   );
 }

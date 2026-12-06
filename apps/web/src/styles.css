@@ -131,3 +131,9 @@ table.facts input, table.facts select { max-width: 160px; }
 label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
 label.check input { width: auto; margin: 0; }
 table.facts select { min-width: 64px; }
+/* A hover (or keyboard focus, or tap) description for a short code. */
+.tip { position: relative; cursor: help; border-bottom: 2px dotted var(--muted); }
+.tip::after { content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 5; width: max-content; max-width: 260px;
+  background: #1b1f33; color: #fff; font-size: 13px; font-weight: 500; line-height: 1.35; padding: 8px 10px; border-radius: 8px;
+  opacity: 0; pointer-events: none; transition: opacity .12s; }
+.tip:hover::after, .tip:focus::after { opacity: 1; }

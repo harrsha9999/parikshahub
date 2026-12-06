@@ -38,6 +38,9 @@
 		uri replace /checkout/ /gateway/ 1
 		reverse_proxy simulators:4000
 	}
+	handle /public/departments/* {
+		reverse_proxy results:3000
+	}
 	handle /public/answer-keys/* {
 		reverse_proxy evaluation:3000
 	}

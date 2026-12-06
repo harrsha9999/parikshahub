@@ -25,7 +25,7 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
     signal: AbortSignal.timeout(30_000),
   });
   const json = (res.headers.get("content-type") ?? "").includes("application/json");
-  return { status: res.status, json, body: (json ? await res.json().catch(() => ({})) : {}) as any };
+  return { status: res.status, json, type: res.headers.get("content-type") ?? "", body: (json ? await res.json().catch(() => ({})) : {}) as any };
 }
 
 let registration: pg.Pool;
@@ -89,6 +89,15 @@ describe("candidate screens through the public gateway", () => {
     expect(view.body.orders).toHaveLength(1);
     expect(view.body.orders[0].orderId).toBe(order.orderId);
     expect((await call("POST", `/public/applicants/${id}/payments?dob=2001-07-14`, { purpose: "exam_fee" })).status).toBe(409);
+    // Documents to keep: the application, and (now that the fee is paid) the receipt. Both only for the right date of birth.
+    const pdfOf = async (path: string, dob = "2001-07-14") => {
+      const res = await fetch(`${GATEWAY}/public/applicants/${id}/${path}?dob=${dob}`);
+      return { status: res.status, type: res.headers.get("content-type") ?? "", head: Buffer.from(await res.arrayBuffer()).subarray(0, 5).toString() };
+    };
+    expect(await pdfOf("application.pdf")).toMatchObject({ status: 200, type: "application/pdf", head: "%PDF-" });
+    expect(await pdfOf("receipt.pdf")).toMatchObject({ status: 200, type: "application/pdf", head: "%PDF-" });
+    expect((await pdfOf("application.pdf", "2001-07-15")).status).toBe(404);
+    expect((await pdfOf("receipt.pdf", "2001-07-15")).status).toBe(404);
     // The checkout exposes nothing but seeing and paying an order.
     // (Anything else falls through to the website itself: an HTML page, never the gateway's data.)
     for (const r of [await call("GET", `/checkout/_ledger`), await call("GET", `/checkout/_faults`), await call("PUT", `/checkout/orders/${order.gatewayOrderId}`, {})]) {

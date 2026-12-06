@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
-import { CandidateSignIn, Checkout, mine, problem, rupees, useCandidate, type Who } from "../candidate.js";
+import { CandidateSignIn, Checkout, downloadPdf, mine, problem, rupees, useCandidate, type Who } from "../candidate.js";
 
 const DISTRICTS = Array.from({ length: 30 }, (_, i) => `D${String(i + 1).padStart(2, "0")}`);
 
@@ -84,6 +84,8 @@ function MyApplication({ who, onSignOut }: { who: Who; onSignOut: () => void }) 
   const [a, setA] = useState<any>(null);
   const [error, setError] = useState("");
   const [photoMsg, setPhotoMsg] = useState("");
+  const [fileMsg, setFileMsg] = useState("");
+  const save = async (path: string, name: string) => setFileMsg((await downloadPdf(who, path, name)) ?? "Saved to your downloads.");
   const load = useCallback(async () => {
     const r = await mine(who);
     if (r.status === 200) setA(r.body);
@@ -129,6 +131,15 @@ function MyApplication({ who, onSignOut }: { who: Who; onSignOut: () => void }) 
       ) : (
         <p><span className="badge ok">{a.feeStatus === "waived" ? "waived" : `paid ${rupees(a.feePaise)}`}</span></p>
       )}
+      <h2>Your documents</h2>
+      <p className="note">Keep these. The receipt appears once the fee is paid or waived.</p>
+      <p>
+        <button onClick={() => void save("/application.pdf", `application-${a.applicationNo}.pdf`)}>Download application (PDF)</button>{" "}
+        {(a.feeStatus === "paid" || a.feeStatus === "waived") && (
+          <button onClick={() => void save("/receipt.pdf", `receipt-${a.applicationNo}.pdf`)}>Download payment receipt (PDF)</button>
+        )}
+      </p>
+      {fileMsg && <p className="note">{fileMsg}</p>}
       <p><button className="secondary" onClick={onSignOut}>Sign out of this application</button></p>
     </div>
   );

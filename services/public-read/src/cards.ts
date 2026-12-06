@@ -31,6 +31,13 @@ export const cardChanged = z.object({
   initials: z.string(),
   applicationNoEnding: z.string(),
   dateOfBirth: z.string().nullable(),
+  // What the scanned page shows about the exam (absent on cards announced before these were added).
+  examName: z.string().nullable().optional(),
+  examDate: z.string().nullable().optional(),
+  examStarts: z.string().nullable().optional(),
+  examEnds: z.string().nullable().optional(),
+  reportBy: z.string().nullable().optional(),
+  gateCloses: z.string().nullable().optional(),
 });
 export type CardChanged = z.infer<typeof cardChanged>;
 
@@ -42,16 +49,21 @@ export async function upsertCards(tx: PoolClient | Pool, cards: CardChanged[]) {
   await tx.query(
     `insert into cards (card_id, cycle_id, candidate_id, version, status, rank, priority, seq, centre_id, centre_name,
                         centre_address, district_code, shift, seat_no, issued_at, generated_at, superseded_at,
-                        superseded_reason, object_key, verify_url, initials, application_no_ending, date_of_birth)
+                        superseded_reason, object_key, verify_url, initials, application_no_ending, date_of_birth,
+                        exam_name, exam_date, exam_starts, exam_ends, report_by, gate_closes)
      select * from jsonb_to_recordset($1::jsonb) as t(card_id uuid, cycle_id text, candidate_id uuid, version int, status text,
             rank smallint, priority text, seq bigint, centre_id text, centre_name text, centre_address text, district_code text,
             shift smallint, seat_no int, issued_at timestamptz, generated_at timestamptz, superseded_at timestamptz,
-            superseded_reason text, object_key text, verify_url text, initials text, application_no_ending text, date_of_birth text)
+            superseded_reason text, object_key text, verify_url text, initials text, application_no_ending text, date_of_birth text,
+            exam_name text, exam_date text, exam_starts text, exam_ends text, report_by text, gate_closes text)
      on conflict (card_id) do update set
        status = excluded.status, rank = excluded.rank, generated_at = coalesce(excluded.generated_at, cards.generated_at),
        superseded_at = excluded.superseded_at, superseded_reason = excluded.superseded_reason,
        centre_name = excluded.centre_name, centre_address = excluded.centre_address, date_of_birth = excluded.date_of_birth,
-       initials = excluded.initials, application_no_ending = excluded.application_no_ending
+       initials = excluded.initials, application_no_ending = excluded.application_no_ending,
+       exam_name = coalesce(excluded.exam_name, cards.exam_name), exam_date = coalesce(excluded.exam_date, cards.exam_date),
+       exam_starts = coalesce(excluded.exam_starts, cards.exam_starts), exam_ends = coalesce(excluded.exam_ends, cards.exam_ends),
+       report_by = coalesce(excluded.report_by, cards.report_by), gate_closes = coalesce(excluded.gate_closes, cards.gate_closes)
      where excluded.rank >= cards.rank`,
     [
       JSON.stringify(
@@ -62,6 +74,8 @@ export async function upsertCards(tx: PoolClient | Pool, cards: CardChanged[]) {
           issued_at: c.issuedAt, generated_at: c.generatedAt, superseded_at: c.supersededAt,
           superseded_reason: c.supersededReason, object_key: c.objectKey, verify_url: c.verifyUrl, initials: c.initials,
           application_no_ending: c.applicationNoEnding, date_of_birth: c.dateOfBirth,
+          exam_name: c.examName ?? null, exam_date: c.examDate ?? null, exam_starts: c.examStarts ?? null,
+          exam_ends: c.examEnds ?? null, report_by: c.reportBy ?? null, gate_closes: c.gateCloses ?? null,
         })),
       ),
     ],

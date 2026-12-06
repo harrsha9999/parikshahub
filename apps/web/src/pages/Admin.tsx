@@ -81,7 +81,7 @@ export function Admin({ exam }: PageProps) {
       <>
         <div className="page-head"><div><h1>Admin</h1><p>Site settings, exam schedules and announcements.</p></div></div>
         {denied && <div className="card"><p className="error">This login cannot open the admin page. Sign in as admin.</p></div>}
-        <StaffLogin role="admin" onDone={() => { setSignedIn(true); setDenied(false); void loadSettings(); }} />
+        <StaffLogin roles={["admin"]} probe="/api/registration/settings" onDone={() => { setSignedIn(true); setDenied(false); void loadSettings(); }} />
       </>
     );
   }

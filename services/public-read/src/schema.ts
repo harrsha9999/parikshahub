@@ -86,6 +86,12 @@ export const cards = pgTable(
     initials: text("initials").notNull(),
     applicationNoEnding: text("application_no_ending").notNull(),
     dateOfBirth: text("date_of_birth"),
+    examName: text("exam_name"),
+    examDate: text("exam_date"),
+    examStarts: text("exam_starts"),
+    examEnds: text("exam_ends"),
+    reportBy: text("report_by"),
+    gateCloses: text("gate_closes"),
   },
   (t) => [index("cards_candidate_idx").on(t.candidateId), index("cards_queue_idx").on(t.cycleId, t.priority, t.status, t.seq)],
 );

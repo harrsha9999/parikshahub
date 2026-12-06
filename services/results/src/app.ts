@@ -35,6 +35,16 @@ export function createApp(pool: Pool) {
   });
 
   // ---- departments ----
+  /** Public: department names and posts, so a candidate's "selected for RDPR" can say what RDPR is. */
+  app.get("/public/departments/:cycleId", async (req, res) => {
+    const { rows } = await pool.query(
+      `select code, name, posts from departments where cycle_id = $1 order by display_order`,
+      [req.params.cycleId],
+    );
+    res.setHeader("cache-control", "public, max-age=60");
+    res.json(rows);
+  });
+
 
   /** Set a cycle's departments and posts. Each revision snapshots them, so later changes never alter history. */
   app.put("/cycles/:cycleId/departments", async (req, res) => {
