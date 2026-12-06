@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { dateTime, useExamNotices } from "../data.js";
@@ -50,6 +51,7 @@ export function ResultLookup({ exam }: PageProps) {
           <p>{exam.schedule.examName}. Results appear for everyone at the announced minute. Use your candidate id and date of birth.</p>
         </div>
       </div>
+      <Help steps={[<>Enter your applicant id and date of birth, then press <strong>Check</strong>. Results open for everyone at the announced minute.</>, <>You see your rank, normalised marks (adjusted so all three shifts are comparable), raw marks and wrong answers.</>, <><strong>Selected for</strong> shows the department you were selected for. Hover over the code (or tap it) for its full name.</>, <>If a correction was published, <strong>Why your result changed</strong> shows each revision, its reason, and your result before and after.</>]} />
       <div className="card">
         <form className="inline" onSubmit={lookup}>
           <label className="field">Candidate id<input required value={candidate} onChange={(e) => setCandidate(e.target.value)} placeholder="from your admit card" /></label>

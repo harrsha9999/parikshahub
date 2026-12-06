@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useCallback, useEffect, useState } from "react";
 
 import { StaffLogin, staffFetch as authed } from "../staff.js";
@@ -71,6 +72,7 @@ export function Operations() {
         </div>
         <button className="secondary" onClick={() => void refresh()}>Refresh</button>
       </div>
+      <Help steps={[<>Sign in as <strong>admin</strong>. The page refreshes every 30 seconds, or press <strong>Refresh</strong>.</>, <><strong>Invariants</strong>: the ten rules the platform must never break, checked live in every service. Every row should say <strong>holds</strong>.</>, <><strong>Queues</strong>: work waiting and being handled per worker. <strong>Dead-lettered</strong> messages failed repeatedly and need a person.</>, <><strong>A cycle's publication state</strong>: type an exam id (for example demo-2027) to see why results can or cannot be published yet.</>]} />
       {error && <p className="error">{error}</p>}
       {needLogin && <StaffLogin roles={["admin"]} probe="/api/ops/queues" onDone={() => void refresh()} />}
 

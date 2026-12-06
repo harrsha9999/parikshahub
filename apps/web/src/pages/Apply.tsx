@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { CandidateSignIn, Checkout, downloadPdf, mine, problem, rupees, useCandidate, type Who } from "../candidate.js";
@@ -20,6 +21,7 @@ export function Apply({ exam }: PageProps) {
           <p>{exam.schedule.examName}. Fee {rupees(exam.feePaise)} (waived for eligible categories).</p>
         </div>
       </div>
+      <Help steps={[<><strong>New application</strong>: fill in the form and submit. Copy the <strong>applicant id</strong> you are given. You need it, with your date of birth, everywhere on this site.</>, <>Upload a recent photo (JPEG or PNG, under 400 KB).</>, <>Press <strong>Pay</strong> and complete the payment at the gateway. If you are eligible for a fee waiver, tick it instead; the board checks it.</>, <>Download your application and payment receipt from <strong>My application</strong>.</>, <>Your admit card appears on the Admit card page after the board closes applications and allocates seats.</>]} />
       <div className="segmented" role="tablist">
         <button className={mode === "new" ? "on" : ""} onClick={() => setMode("new")}>New application</button>
         <button className={mode === "mine" ? "on" : ""} onClick={() => setMode("mine")}>My application</button>

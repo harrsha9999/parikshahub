@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { useExamNotices } from "../data.js";
@@ -25,6 +26,7 @@ export function Objections({ exam }: PageProps) {
           <p>{exam.schedule.examName}. Think an answer in the provisional key is wrong? Object for {rupees(FEE_PAISE)} a question; it is refunded if the experts agree.</p>
         </div>
       </div>
+      <Help steps={[<>Sign in with your applicant id and date of birth.</>, <>For each question you dispute, choose the shift and question number, and enter the answer you believe is correct: A, B, C or D; several letters if more than one is right (for example AC); or DROP if the question should be removed.</>, <>Press <strong>File</strong>, then pay Rs 100 for each question.</>, <>Subject experts decide each one. An upheld objection is refunded automatically, exactly once.</>, <>Objections are accepted only while the provisional key is current and before its closing time.</>]} />
       {notices && !open && (
         <div className="card">
           <p>

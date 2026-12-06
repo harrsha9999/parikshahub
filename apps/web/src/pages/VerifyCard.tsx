@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useEffect, useState } from "react";
 
 /** Anyone can check an admit card: paste the token from its QR code (the QR links straight to /verify/<token>). */
@@ -29,6 +30,7 @@ export function VerifyCard() {
           <p>Shows whether a card is the current, valid one. A replaced card shows INVALID, with the reason.</p>
         </div>
       </div>
+      <Help steps={[<>Scan the QR code on the admit card with a phone camera, or paste the link (or just its code) here.</>, <><strong>VALID</strong> means this is the current version of the card. <strong>INVALID</strong> means it was replaced or was not issued by the board.</>, <>Compare the exam, shift and centre with the printed card, and the initials with the candidate's photo ID. Full names are never shown.</>]} />
       <div className="card">
         <form className="inline" onSubmit={(e) => { e.preventDefault(); void check(token); }}>
           <label className="field">The link or code from the QR code<input placeholder="https://.../verify/... or just the code" required value={token} onChange={(e) => setToken(e.target.value)} style={{ minWidth: 420 }} /></label>

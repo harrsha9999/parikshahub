@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useState } from "react";
 import type { PageProps } from "../main.js";
 import { longDate, minutesBefore, useExamNotices } from "../data.js";
@@ -45,6 +46,7 @@ export function AdmitCard({ exam }: PageProps) {
           <p>{s.examName}. Find where your card is, and download it when it is ready.</p>
         </div>
       </div>
+      <Help steps={[<>Enter the applicant id you got when you applied, and your date of birth, then press <strong>Show my card</strong>.</>, <>If cards are still being made, you see your place in the queue. Check again in a few minutes.</>, <>When it says <strong>ready</strong>, download the PDF and print it. Bring it with an original photo ID.</>, <>If your card is ever replaced (new photo, centre change), only the latest version is valid. Old ones show INVALID when scanned.</>, <>If it says <strong>not issued yet</strong>, your application is in, but no seat has been allocated to you yet.</>]} />
       {notices?.cards && !notices.cards.released && (
         <div className="card"><p>Admit cards for this exam have not been released yet. They will appear on the home page.</p></div>
       )}

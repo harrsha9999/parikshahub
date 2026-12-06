@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { StaffLogin, staffFetch, staffUser } from "../staff.js";
@@ -65,6 +66,7 @@ export function Review({ exam }: PageProps) {
           <p>Answer sheets the reader could not settle. Signed in as {staffUser()}.</p>
         </div>
       </div>
+      <Help steps={[<>Sign in as <strong>expert</strong>, check the exam id, and press <strong>Take the next sheet</strong>. It is yours alone for 10 minutes.</>, <>Read each answer from the scan and correct the box: A-D for the marked option, "-" for blank, "*" for more than one mark (scores zero).</>, <>Press <strong>Submit the reading</strong>. The sheet goes back to scoring. If your 10 minutes run out, it returns to the queue.</>]} />
       <div className="card">
         <form className="inline" onSubmit={(e) => (e.preventDefault(), void next())}>
           <label className="field">Exam (cycle id)<input required value={cycle} onChange={(e) => setCycle(e.target.value)} /></label>

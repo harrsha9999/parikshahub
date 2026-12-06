@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useCallback, useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { dataChanged, dateTime, type Schedule } from "../data.js";
@@ -95,6 +96,14 @@ export function Admin({ exam }: PageProps) {
         <div><h1>Admin</h1><p>Signed in as {staffUser()}. Everything on the public site is edited here.</p></div>
         <button className="secondary" onClick={() => { signOut(); setSignedIn(false); }}>Sign out</button>
       </div>
+      <Help title="Running an exam, in order" steps={[
+        <><strong>Site settings</strong>: the platform and board names, tagline and helpdesk shown on every page and admit card.</>,
+        <><strong>Exam</strong>: create the exam (id, name, fee), or open an existing one by its id.</>,
+        <><strong>Schedule</strong>: dates and times of the 3 shifts. The exam appears on the public site once it has a schedule, and applications open.</>,
+        <><strong>Fee-waiver claims</strong>: approve or reject applicants who claimed a waiver. Only paid or waived applicants get a seat.</>,
+        <><strong>Seats and admit cards</strong>: when applications should end, 1. close applications, 2. allocate seats, 3. release admit cards.</>,
+        <><strong>Announcements</strong>: notices shown on the Home page under Latest updates.</>,
+      ]} />
 
       <div className="card">
         <h2>Site settings</h2>

@@ -1,3 +1,4 @@
+import { Help } from "../help.js";
 import { useEffect, useState } from "react";
 import type { PageProps } from "../main.js";
 import { dateTime, getJson, type KeySet } from "../data.js";
@@ -48,6 +49,7 @@ export function AnswerKeys({ exam }: PageProps) {
           <p>Each shift has its own paper. Correct +1, wrong -0.25, blank 0. A dropped question gives everyone +1.</p>
         </div>
       </div>
+      <Help steps={[<>Choose the key version and the shift. Each shift has its own paper.</>, <>The <strong>provisional</strong> key comes first. Candidates may object to its answers (see Objections).</>, <>After the experts decide, the <strong>final</strong> key is published. Changed and dropped questions are highlighted.</>, <>Marking: correct +1, wrong -0.25, blank 0. A dropped question gives everyone +1.</>]} />
       {keys && keys.length === 0 && <div className="card"><p>No answer key has been published for this exam yet.</p></div>}
       {keys && keys.length > 0 && (
         <div className="card">
