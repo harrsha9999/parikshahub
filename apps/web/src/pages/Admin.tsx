@@ -218,6 +218,7 @@ export function Admin({ exam }: PageProps) {
         </div>
       )}
 
+      {schedule && <Applications cycleId={examId} />}
       {schedule && <SeatsAndCards cycleId={examId} />}
       {schedule && <WaiverClaims cycleId={examId} />}
 
@@ -417,16 +418,57 @@ function SeatsAndCards({ cycleId }: { cycleId: string }) {
               {state.cards?.released ? (
                 <span className="badge ok">released: {state.cards.ready} of {state.cards.current} ready to download</span>
               ) : (
-                <button disabled={Boolean(busy) || !allocated} onClick={() => void step("release", async () => {
-                  const j = await post(`/api/allocation/cycles/${c}/admit-cards/release`);
-                  return `Admit cards released (${j.issued ?? j.cards ?? "all"} queued). Candidates can download them from the Admit card page as they are made.`;
-                })}>Release admit cards</button>
+                <>
+                  <button disabled={Boolean(busy) || !allocated} onClick={() => void step("release", async () => {
+                    const j = await post(`/api/allocation/cycles/${c}/admit-cards/release`);
+                    return `Admit cards released (${j.issued ?? j.cards ?? "all"} queued). Candidates can download them from the Admit card page as they are made.`;
+                  })}>Release admit cards</button>
+                  {!allocated && <span className="note"> (allocate seats first)</span>}
+                </>
               )}
             </td>
           </tr>
         </tbody>
       </table>
       {msg && <p className="note">{msg}</p>}
+    </div>
+  );
+}
+
+/** Who applied for this exam: totals by fee state, and the latest 200 applications. */
+function Applications({ cycleId }: { cycleId: string }) {
+  const [data, setData] = useState<any>(null);
+  const load = useCallback(async () => {
+    const r = await staffFetch(`/api/registration/cycles/${encodeURIComponent(cycleId)}/applicants`);
+    if (r.ok) setData(await r.json());
+  }, [cycleId]);
+  useEffect(() => void load(), [load]);
+  if (!data) return null;
+  return (
+    <div className="card">
+      <h2>Applications for {cycleId} <span className="badge info">{data.total} in total</span></h2>
+      <p className="note">
+        Fee paid: <strong>{data.paid}</strong> · waived: <strong>{data.waived}</strong> · fee due: <strong>{data.pending}</strong>
+        {data.waiverClaims > 0 && <> · waiver claims to check: <strong>{data.waiverClaims}</strong> (see below)</>}.
+        Only applicants whose fee is paid or waived are given a seat.{" "}
+        <button className="secondary" onClick={() => void load()}>Refresh</button>
+      </p>
+      {data.applicants.length === 0 ? <p className="note">Nobody has applied yet. Applications open once the exam has a published schedule.</p> : (
+        <div style={{ maxHeight: 360, overflow: "auto" }}>
+          <table className="facts">
+            <thead><tr><th>Application</th><th>Name</th><th>Date of birth</th><th>Districts</th><th>Fee</th><th>Photo</th><th>Applied</th></tr></thead>
+            <tbody>
+              {data.applicants.map((a: any) => (
+                <tr key={a.applicantId}>
+                  <td>{a.applicationNo}</td><td>{a.fullName}</td><td>{a.dateOfBirth}</td><td>{a.districtPrefs.join(", ")}</td>
+                  <td><span className={`badge ${a.feeStatus === "pending" ? "warn" : "ok"}`}>{a.feeStatus === "pending" ? (a.waiverStatus === "claimed" ? "waiver claimed" : "due") : a.feeStatus}</span></td>
+                  <td>{a.photoVersion > 0 ? "yes" : "no"}</td><td>{new Date(a.appliedAt).toLocaleString("en-IN")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

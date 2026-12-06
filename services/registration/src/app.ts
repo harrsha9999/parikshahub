@@ -313,6 +313,27 @@ export function createApp(pool: Pool, photos: Storage) {
     res.json({ cycleId: req.params.cycleId, applicationsClosedAt: rows[0].applications_closed_at });
   });
 
+  /** Staff: everyone who applied for an exam, newest first, with fee and waiver state (and totals). */
+  app.get("/cycles/:cycleId/applicants", async (req, res) => {
+    const totals = await pool.query(
+      `select count(*)::int as total,
+              count(*) filter (where fee_status = 'paid')::int as paid,
+              count(*) filter (where fee_status = 'waived')::int as waived,
+              count(*) filter (where fee_status = 'pending')::int as pending,
+              count(*) filter (where waiver_status = 'claimed' and fee_status = 'pending')::int as "waiverClaims"
+         from applicants where cycle_id = $1`,
+      [req.params.cycleId],
+    );
+    const { rows } = await pool.query(
+      `select id as "applicantId", application_no as "applicationNo", full_name as "fullName", date_of_birth::text as "dateOfBirth",
+              phone, district_prefs as "districtPrefs", fee_status as "feeStatus", waiver_status as "waiverStatus",
+              photo_version as "photoVersion", applied_at as "appliedAt"
+         from applicants where cycle_id = $1 order by applied_at desc limit 200`,
+      [req.params.cycleId],
+    );
+    res.json({ ...totals.rows[0], applicants: rows });
+  });
+
   // ---- fee waivers: claimed at application, verified by staff ----
   app.get("/cycles/:cycleId/waiver-claims", async (req, res) => {
     const { rows } = await pool.query(
