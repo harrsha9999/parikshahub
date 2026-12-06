@@ -69,3 +69,19 @@ query marked VIOLATIONS must return no rows. On 6 December all 21 returned none 
 | E6 | Department login reads another department's feed | 403 | regression test; live test A2 |
 | E7 | Phone number arrives after the result news | news kept and sent when it arrives | regression test |
 | E8 | Expired review claim | refused | regression test |
+
+## 6 December 2026, afternoon: the remaining brief requirements (commits 69930e2 to 07cf7db)
+
+| Check | Local | Live |
+|---|---|---|
+| All 18 scenarios, seed 42 | pass (14, 16, 18 after the runner gave each scenario its own run id) | pass (same) |
+| Invariants, all services | 13/13 | 13/13 |
+| Card read model with allocation and every card worker stopped | pass | pass (106,084 cards loaded) |
+| Exam clock: claim expiry, WhatsApp fallback, webhook give-up, no waiting | pass (14 s) | pass |
+| Candidate screens through the gateway (apply, photo, fee, objections, decisions, sheet review) | pass; also clicked through in the browser | pass; pages checked in the browser |
+| Bad-input probe | 0 server errors | 0 server errors |
+| 40 departments | revision 2 (935 assignments changed) | revision 3 (935 changed) |
+
+Found and fixed on the way: a sheet read while a key was being published could be left unscored (shared per-exam lock);
+invariant 1 counted objection payments as exam fees; the live demo's first publication (made by an older build) had
+never queued news for its 19,800 generated candidates. The stricter invariant 9 caught that, and it was re-queued.
