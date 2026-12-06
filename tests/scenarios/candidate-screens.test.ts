@@ -3,7 +3,7 @@
  * them: apply, add a photo, pay the fee at the (simulated) hosted checkout, file and pay objections, see the
  * decisions; and an expert reading an unreadable sheet. Someone with the wrong date of birth sees nothing.
  */
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { api, serviceDbUrl, waitFor } from "../support/http.js";

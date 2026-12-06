@@ -2,7 +2,8 @@
  * Cases found by an adversarial review that the 18 scenarios did not cover, plus invariant 4 under random sequences
  * of upload actions. All run against the live services.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import fc from "fast-check";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,7 +18,7 @@ const SIM = process.env.SIMULATORS_URL ?? "http://127.0.0.1:4000";
 const ALLOC = process.env.ALLOCATION_URL ?? "http://127.0.0.1:3002";
 const NOTIFY = process.env.NOTIFICATION_URL ?? "http://127.0.0.1:3006";
 const GATEWAY = process.env.GATEWAY_URL ?? "http://127.0.0.1:8080";
-const SEED = Number(process.env.SEED ?? 42);
+import { SEED } from "../support/seed.js";
 
 let evaluation: pg.Pool;
 let notification: pg.Pool;

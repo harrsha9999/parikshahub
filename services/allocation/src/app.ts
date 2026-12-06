@@ -26,6 +26,15 @@ const initials = (name: string | null) =>
     .map((w) => `${w[0]!.toUpperCase()}.`)
     .join(" ");
 
+/** Request bodies (exported for the OpenAPI generator, scripts/openapi-schemas.mjs). */
+export const centresSpec = z.object({
+  seed: z.int().default(42),
+  centres: z.int().min(1).max(2000).default(450),
+  districts: z.int().min(1).max(100).default(30),
+  minSeats: z.int().min(1).default(200),
+  maxSeats: z.int().max(5000).default(1200),
+});
+
 export function createApp(pool: Pool, cardsStorage: Storage) {
   const app = express();
   app.use(express.json());
@@ -42,13 +51,6 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
   });
 
   // ---- demo and scenario data (operator only once auth lands) ----
-  const centresSpec = z.object({
-    seed: z.int().default(42),
-    centres: z.int().min(1).max(2000).default(450),
-    districts: z.int().min(1).max(100).default(30),
-    minSeats: z.int().min(1).default(200),
-    maxSeats: z.int().max(5000).default(1200),
-  });
 
   app.post("/cycles/:cycleId/centres/generate", async (req, res) => {
     const spec = centresSpec.parse(req.body ?? {});

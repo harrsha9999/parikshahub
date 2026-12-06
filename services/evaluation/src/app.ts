@@ -27,6 +27,15 @@ type Traced = Request & { cause: Cause };
 const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 const clock = systemClock;
 
+/** Request bodies (exported for the OpenAPI generator, scripts/openapi-schemas.mjs). */
+export const manifestSchema = z.object({
+  cycleId: z.string().min(1),
+  sheets: z
+    .array(z.object({ sheetRef: z.string().min(1).max(80), sha256: z.string().regex(/^[0-9a-fA-F]{64}$/), sizeBytes: z.int().positive() }))
+    .min(1)
+    .max(20_000),
+});
+
 export function createApp(pool: Pool, storage: Storage) {
   /** The clock of one exam cycle: every deadline and timestamp for that exam follows it (scenario tests move it). */
   const at = (cycleId: string) => cycleClock(pool, cycleId);
@@ -45,13 +54,6 @@ export function createApp(pool: Pool, storage: Storage) {
   });
 
   // ---- scanning hubs: resumable uploads ----
-  const manifestSchema = z.object({
-    cycleId: z.string().min(1),
-    sheets: z
-      .array(z.object({ sheetRef: z.string().min(1).max(80), sha256: z.string().regex(/^[0-9a-fA-F]{64}$/), sizeBytes: z.int().positive() }))
-      .min(1)
-      .max(20_000),
-  });
 
   /** Announce (or re-announce) a batch's manifest. Answers with the sheets still missing. */
   app.put("/hubs/:hubId/batches/:batchId", async (req, res) => {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { containerName, killContainer, startContainer } from "../support/docker.js";
@@ -48,7 +48,7 @@ describe("scenario 13: SMS limited to 100/s, 2% silently dropped, the rest reach
   const COUNT = Number(process.env.S13_CANDIDATES ?? 3000);
 
   it("reaches every candidate once per channel, never exceeding the vendor limit", async () => {
-    const people = await registerMany(cycleId, COUNT, 7000000000 + Math.floor(Math.random() * 900_000_000));
+    const people = await registerMany(cycleId, COUNT, 7000000000 + Math.floor(random() * 900_000_000));
     await waitFor(
       () => notif.query(`select count(*)::int as n from contacts where cycle_id = $1`, [cycleId]).then((r) => r.rows[0].n),
       (n) => n === COUNT, "contacts known", 120_000,
@@ -109,7 +109,7 @@ describe("scenario 14 (second half): departments notified, including one whose e
   const cycleId = `s14-${randomUUID().slice(0, 8)}`;
 
   it("delivers signed messages in order once the endpoint is back, and the feed has everything", async () => {
-    const people = await registerMany(cycleId, 60, 6000000000 + Math.floor(Math.random() * 900_000_000));
+    const people = await registerMany(cycleId, 60, 6000000000 + Math.floor(random() * 900_000_000));
     const shifts: Record<string, { key: string }> = {};
     for (const s of [1, 2, 3]) shifts[String(s)] = { key: (await api("GET", `${SIM}/hub/answer-key?cycleId=${cycleId}&shift=${s}`)).body.key };
     await api("POST", `${E}/cycles/${cycleId}/synthetic-sheets/for`, { candidates: people.map((p) => ({ candidateId: p.id, shift: p.shift })), seed: 14 });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
@@ -41,7 +41,7 @@ describe("scenario 17: applicant.registered v1 and v2, written by old and new re
     for (let i = 0; i < 20; i++) {
       const via = i % 2 === 0 ? R1 : R2; // interleave old and new producers
       const r = await api("POST", `${via}/cycles/${cycleId}/applicants`, {
-        fullName: `Version Candidate ${i}`, dateOfBirth: "1998-09-09", phone: `${9100000000 + Math.floor(Math.random() * 800_000_000) + i}`,
+        fullName: `Version Candidate ${i}`, dateOfBirth: "1998-09-09", phone: `${9100000000 + Math.floor(random() * 800_000_000) + i}`,
         districtPrefs: ["D04", "D05", "D06"], needsGroundFloor: i % 5 === 0, feeWaiver: true,
       });
       expect(r.status).toBe(201);

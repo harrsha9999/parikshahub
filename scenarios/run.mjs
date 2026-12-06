@@ -37,6 +37,9 @@ const SCENARIOS = {
 const args = process.argv.slice(2);
 const seedAt = args.indexOf("--seed");
 const seed = seedAt >= 0 ? args[seedAt + 1] : "2027";
+// One run id for every scenario in this run; SEED + RUN_ID on a fresh database replays it exactly.
+const runId = process.env.RUN_ID ?? (await import("node:crypto")).randomBytes(3).toString("hex");
+console.log(`seed ${seed}, run id ${runId} (repeat with: SEED=${seed} RUN_ID=${runId})`);
 const picked = args.filter((a, i) => i !== seedAt && i !== seedAt + 1);
 if (picked.length === 0 || picked[0] === "list") {
   for (const [n, [what]] of Object.entries(SCENARIOS)) console.log(`${n.padStart(2)}  ${what}`);
@@ -52,7 +55,7 @@ for (const n of numbers) {
   const started = Date.now();
   const run = spawnSync("npx", ["vitest", "run", ...files.split(" "), "-t", pattern, "--silent=false"], {
     stdio: "inherit",
-    env: { ...process.env, SEED: seed, LOG_LEVEL: "warn" },
+    env: { ...process.env, SEED: seed, RUN_ID: runId, LOG_LEVEL: "warn" },
   });
   outcome.push({ n, what, passed: run.status === 0, seconds: Math.round((Date.now() - started) / 1000) });
 }

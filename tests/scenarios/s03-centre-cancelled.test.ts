@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { allocatedCycle, api, cardCounts, serviceDbUrl, URLS, waitFor, type ProgressRow } from "../support/http.js";
@@ -39,7 +39,7 @@ describe("scenario 3: a centre with about 900 candidates cancels before the exam
     await api("POST", `${R}/cycles`, { id: cycleId, name: "Scenario 3" });
     const real = await inParallel(Array.from({ length: REAL }, (_, i) => i), 30, async (i) => {
       const r = await api("POST", `${R}/cycles/${cycleId}/applicants`, {
-        fullName: `Moved Candidate ${i}`, dateOfBirth: "2000-03-03", phone: `${9300000000 + Math.floor(Math.random() * 600_000_000) + i}`,
+        fullName: `Moved Candidate ${i}`, dateOfBirth: "2000-03-03", phone: `${9300000000 + Math.floor(random() * 600_000_000) + i}`,
         districtPrefs: ["D01", "D02", "D03"], feeWaiver: true,
       });
       return r.body.applicantId as string;

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import amqp from "amqplib";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

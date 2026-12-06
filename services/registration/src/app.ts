@@ -19,6 +19,20 @@ type Traced = Request & { cause: Cause; rawBody?: Buffer };
 /** The trace this request runs under (set by the middleware below), for any route's request type. */
 const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 
+/** Request bodies (exported for the OpenAPI generator, scripts/openapi-schemas.mjs). */
+export const cycleSchema = z.object({
+  id: z.string().regex(/^[a-z0-9-]{3,40}$/).optional(),
+  name: z.string().min(1).max(120),
+  feePaise: z.int().positive().default(50_000),
+});
+
+export const callbackSchema = z.object({
+  event: z.string(),
+  orderId: z.string(),
+  paymentId: z.string().nullable(),
+  status: z.enum(["captured", "failed"]),
+});
+
 export function createApp(pool: Pool, photos: Storage) {
   const app = express();
 
@@ -45,11 +59,6 @@ export function createApp(pool: Pool, photos: Storage) {
   });
 
   // ---- exam cycles ----
-  const cycleSchema = z.object({
-    id: z.string().regex(/^[a-z0-9-]{3,40}$/).optional(),
-    name: z.string().min(1).max(120),
-    feePaise: z.int().positive().default(50_000),
-  });
 
   app.post("/cycles", async (req, res) => {
     const body = cycleSchema.parse(req.body);
@@ -301,12 +310,6 @@ export function createApp(pool: Pool, photos: Storage) {
     res.status(result.result === "order" ? 200 : 409).json(result);
   });
 
-  const callbackSchema = z.object({
-    event: z.string(),
-    orderId: z.string(),
-    paymentId: z.string().nullable(),
-    status: z.enum(["captured", "failed"]),
-  });
 
   app.post("/payments/gateway-callback", async (req, res) => {
     const traced = req as Traced;

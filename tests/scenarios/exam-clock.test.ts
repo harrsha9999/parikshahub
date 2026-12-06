@@ -9,7 +9,7 @@
  *   - allocation: follows the same offset (timestamps on cards, runs and centre cancellations)
  * Other exams are untouched: each cycle has its own clock.
  */
-import { randomUUID } from "node:crypto";
+import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { api, serviceDbUrl, waitFor } from "../support/http.js";

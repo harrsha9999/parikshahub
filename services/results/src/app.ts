@@ -9,6 +9,16 @@ import { HttpError, rebuildRevision, schedulePublication } from "./publish.js";
 type Traced = Request & { cause: Cause };
 const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 
+/** Request bodies (exported for the OpenAPI generator, scripts/openapi-schemas.mjs). */
+export const departmentsSchema = z.object({
+  departments: z
+    .array(z.object({ code: z.string().regex(/^[A-Z0-9-]{2,20}$/), name: z.string().min(2), posts: z.int().min(0), webhookUrl: z.url().optional() }))
+    .min(1)
+    .max(100),
+});
+
+export const publicationSchema = z.object({ publishAt: z.iso.datetime(), reason: z.string().min(3).max(1000) });
+
 export function createApp(pool: Pool) {
   const app = express();
   app.use(express.json());
@@ -25,12 +35,6 @@ export function createApp(pool: Pool) {
   });
 
   // ---- departments ----
-  const departmentsSchema = z.object({
-    departments: z
-      .array(z.object({ code: z.string().regex(/^[A-Z0-9-]{2,20}$/), name: z.string().min(2), posts: z.int().min(0), webhookUrl: z.url().optional() }))
-      .min(1)
-      .max(100),
-  });
 
   /** Set a cycle's departments and posts. Each revision snapshots them, so later changes never alter history. */
   app.put("/cycles/:cycleId/departments", async (req, res) => {
@@ -53,7 +57,6 @@ export function createApp(pool: Pool) {
   });
 
   // ---- publication ----
-  const publicationSchema = z.object({ publishAt: z.iso.datetime(), reason: z.string().min(3).max(1000) });
 
   app.post("/cycles/:cycleId/publications", async (req, res) => {
     const input = publicationSchema.parse(req.body);
