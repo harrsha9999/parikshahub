@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "redis";
 import { createPool, log, runMessagingMigrations, runMigrations } from "@ph/messaging";
+import { createStorage, storageFromEnv } from "@ph/storage";
 import { createApp, type Cache } from "./app.js";
 import { config } from "./config.js";
 
@@ -27,7 +28,14 @@ try {
   log.warn({ err }, "redis not reachable at start; serving from the database only");
 }
 
-const server = createApp(pool, cache).listen(config.port, () => log.info({ port: config.port }, "public-read API listening"));
+// Admit card PDFs live in object storage; this service only reads them.
+let cardFiles = null;
+try {
+  cardFiles = createStorage(storageFromEnv("admit-cards"));
+} catch (err) {
+  log.warn({ err }, "object storage not configured: card PDFs cannot be served by this instance");
+}
+const server = createApp(pool, cache, cardFiles).listen(config.port, () => log.info({ port: config.port }, "public-read API listening"));
 process.on("SIGTERM", () => {
   server.close();
   void pool.end().then(() => process.exit(0));

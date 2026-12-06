@@ -19,6 +19,24 @@ export async function publishEvent<T>(
   return envelope;
 }
 
+/**
+ * Record many events at once (one statement), inside the caller's transaction. For bulk changes such as an admit card
+ * release, where one event per card would otherwise mean one insert per card.
+ */
+export async function publishEvents<T>(tx: PoolClient, messages: NewMessage<T>[], cause: Cause, clock: Clock): Promise<number> {
+  if (messages.length === 0) return 0;
+  const envelopes = messages.map((m) => createEnvelope(m, cause, clock));
+  for (let i = 0; i < envelopes.length; i += 5000) {
+    const part = envelopes.slice(i, i + 5000);
+    await tx.query(
+      `insert into outbox (message_id, exchange, routing_key, envelope)
+       select m, $1, r, e::jsonb from unnest($2::uuid[], $3::text[], $4::text[]) as t(m, r, e)`,
+      [EVENTS_EXCHANGE, part.map((e) => e.id), part.map((e) => e.type), part.map((e) => JSON.stringify(e))],
+    );
+  }
+  return envelopes.length;
+}
+
 /** Record a job for a specific worker queue (e.g. "cards.generate.urgent"), inside the caller's transaction. */
 export async function sendJob<T>(
   tx: PoolClient,

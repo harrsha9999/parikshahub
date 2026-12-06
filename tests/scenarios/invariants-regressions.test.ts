@@ -7,12 +7,14 @@ import fc from "fast-check";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { encodeSheet } from "@ph/contracts";
+import { containerName, startContainer, stopContainer } from "../support/docker.js";
 import { api, serviceDbUrl, waitFor } from "../support/http.js";
 
 const E = process.env.EVALUATION_URL ?? "http://127.0.0.1:3003";
 const RES = process.env.RESULTS_URL ?? "http://127.0.0.1:3004";
 const PUB = process.env.PUBLIC_READ_URL ?? "http://127.0.0.1:3005";
 const SIM = process.env.SIMULATORS_URL ?? "http://127.0.0.1:4000";
+const ALLOC = process.env.ALLOCATION_URL ?? "http://127.0.0.1:3002";
 const GATEWAY = process.env.GATEWAY_URL ?? "http://127.0.0.1:8080";
 const SEED = Number(process.env.SEED ?? 42);
 
@@ -201,4 +203,36 @@ describe("review claims, owed notifications and department access", () => {
     expect(await status("PWD")).toBe(200);
     expect(await status("REV")).toBe(403);
   });
+});
+
+describe("admit card read model: status, PDF and QR checks keep working with allocation down", () => {
+  const ALLOCATION_SIDE = [["allocation", 1], ["allocator", 1], ["card-worker-bulk", 1], ["card-worker-bulk", 2], ["card-worker-urgent", 1]] as const;
+
+  it("answers card status, the PDF and QR checks from its own copy while allocation and its workers are stopped", async () => {
+    // A registered candidate with a generated card, as allocation knows it.
+    const cards = (await api<any[]>("GET", `${ALLOC}/internal/cards?afterSeq=0&limit=10000`)).body;
+    const card = cards.find((c) => c.status === "generated" && c.dateOfBirth);
+    expect(card, "the demo data has a generated card for a registered candidate").toBeTruthy();
+    const token = card.verifyUrl.split("/").pop();
+    // The read model has caught up with it.
+    await waitFor(() => api("GET", `${PUB}/verify/${token}`), (r) => r.status === 200 && r.body.valid === true, "read model has the card");
+
+    for (const [s, i] of ALLOCATION_SIDE) await stopContainer(containerName(s, i));
+    try {
+      const status = await api("GET", `${PUB}/admit-card/${card.candidateId}?dob=${card.dateOfBirth}`);
+      expect(status.status).toBe(200);
+      expect(status.body).toMatchObject({ cardId: card.cardId, status: "generated" });
+      const wrongDob = await api("GET", `${PUB}/admit-card/${card.candidateId}?dob=1900-01-01`);
+      expect(wrongDob.status).toBe(404);
+      const pdf = await fetch(`${PUB}/admit-card/${card.candidateId}/pdf?dob=${card.dateOfBirth}`);
+      expect(pdf.status).toBe(200);
+      expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe("%PDF-");
+      const verify = await api("GET", `${PUB}/verify/${token}`);
+      expect(verify.body).toMatchObject({ valid: true, version: card.version });
+      const forged = await api("GET", `${PUB}/verify/${token.slice(0, -3)}abc`);
+      expect(forged.body.valid).toBe(false);
+    } finally {
+      for (const [s, i] of ALLOCATION_SIDE) await startContainer(containerName(s, i)).catch(() => undefined);
+    }
+  }, 120_000);
 });

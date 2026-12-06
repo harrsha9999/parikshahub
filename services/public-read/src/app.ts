@@ -3,6 +3,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { log, withTrace, requestError } from "@ph/messaging";
+import type { Storage } from "@ph/storage";
+import { cardKey, checkToken, rebuildCards } from "./cards.js";
 import { rebuildCycle } from "./projection.js";
 
 /** The small part of a Redis client this service uses; null when Redis is unavailable (lookups still work). */
@@ -19,7 +21,7 @@ interface Visible {
   expiresAt: number;
 }
 
-export function createApp(pool: Pool, cache: Cache | null) {
+export function createApp(pool: Pool, cache: Cache | null, cardFiles: Storage | null = null) {
   const app = express();
   app.use(express.json());
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -155,6 +157,110 @@ export function createApp(pool: Pool, cache: Cache | null) {
     const v = await visibleRevision(req.params.cycleId as string);
     const info = v.revision === null ? null : await pool.query(`select revision, publish_at, reason, rows from result_revisions where cycle_id = $1 and revision = $2`, [req.params.cycleId, v.revision]);
     res.json({ visibleRevision: v.revision, revision: info?.rows[0] ?? null, nextPublicationAt: v.nextChangeAt ? new Date(v.nextChangeAt).toISOString() : null });
+  });
+
+  // ---- admit cards, from this service's own copy (they keep working when allocation is down) ----
+  const notFound = (res: Response) => res.status(404).json({ error: "no admit card for these details" });
+  async function cardsOf(candidateId: string, dob: unknown) {
+    if (!/^[0-9a-f-]{36}$/i.test(candidateId) || typeof dob !== "string") return null;
+    const { rows } = await pool.query(
+      `select * from cards where candidate_id = $1 order by version`,
+      [candidateId],
+    );
+    // The date of birth proves who is asking; a wrong one gets the same answer as an unknown id (invariant 10).
+    if (rows.length === 0 || rows.some((r) => !r.date_of_birth || r.date_of_birth !== dob)) return null;
+    return rows;
+  }
+
+  /** "Where is my admit card?": status, queue position while it waits, centre, and earlier versions. */
+  app.get("/admit-card/:candidateId", async (req, res) => {
+    const rows = await cardsOf(req.params.candidateId as string, req.query.dob);
+    const current = rows?.find((r) => r.status !== "superseded");
+    if (!rows || !current) return notFound(res);
+    let queue: { position: number; waiting: number } | null = null;
+    if (current.status === "queued") {
+      const q = await pool.query<{ ahead: number; waiting: number }>(
+        `select count(*) filter (where seq < $3)::int as ahead, count(*)::int as waiting
+           from cards where cycle_id = $1 and priority = $2 and status = 'queued'`,
+        [current.cycle_id, current.priority, current.seq],
+      );
+      queue = { position: q.rows[0]!.ahead + 1, waiting: q.rows[0]!.waiting };
+    }
+    res.setHeader("cache-control", "private, no-cache");
+    res.json({
+      cardId: current.card_id,
+      version: current.version,
+      status: current.status,
+      queue,
+      seat: { centreId: current.centre_id, shift: current.shift, seatNo: current.seat_no },
+      centre: { name: current.centre_name, address: current.centre_address, districtCode: current.district_code },
+      generatedAt: current.generated_at,
+      verifyUrl: current.verify_url,
+      history: rows
+        .filter((r) => r.status === "superseded")
+        .map((r) => ({ version: r.version, supersededAt: r.superseded_at, reason: r.superseded_reason, verifyUrl: r.verify_url })),
+    });
+  });
+
+  /** The PDF itself, straight from object storage. */
+  app.get("/admit-card/:candidateId/pdf", async (req, res) => {
+    const rows = await cardsOf(req.params.candidateId as string, req.query.dob);
+    const current = rows?.find((r) => r.status !== "superseded");
+    if (!rows || !current) return notFound(res);
+    if (current.status !== "generated") {
+      res.status(409).json({ error: "the admit card is still being prepared", status: current.status });
+      return;
+    }
+    if (!cardFiles) {
+      res.status(503).json({ error: "card files are not available right now" });
+      return;
+    }
+    const pdf = await cardFiles.get(current.object_key);
+    res.setHeader("content-type", "application/pdf");
+    res.setHeader("content-disposition", `inline; filename="admit-card-v${current.version}.pdf"`);
+    res.send(pdf);
+  });
+
+  /**
+   * Public QR check (invariants 8 and 10): the signature proves the board issued it (checked with the public key);
+   * this copy says whether that version is still the valid one. Only masked details are shown.
+   */
+  app.get("/verify/:token", async (req, res) => {
+    const publicKey = await cardKey(pool);
+    if (!publicKey) {
+      res.status(503).json({ valid: false, reason: "the verification key is not available yet; try again shortly" });
+      return;
+    }
+    const claim = checkToken(req.params.token as string, publicKey);
+    if (!claim) {
+      res.status(400).json({ valid: false, reason: "this QR code was not issued by the board (signature check failed)" });
+      return;
+    }
+    const { rows } = await pool.query(`select * from cards where card_id = $1 and version = $2`, [claim.cardId, claim.version]);
+    const card = rows[0];
+    if (!card) {
+      res.status(404).json({ valid: false, reason: "no such card" });
+      return;
+    }
+    const valid = card.status === "generated";
+    res.json({
+      valid,
+      status: card.status,
+      reason: valid
+        ? "this is the current admit card"
+        : card.status === "superseded"
+          ? `replaced on ${new Date(card.superseded_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST: ${card.superseded_reason}`
+          : "not yet issued",
+      version: card.version,
+      candidate: { initials: card.initials, applicationNoEnding: card.application_no_ending },
+      centre: `${card.centre_name} (${card.district_code})`,
+      shift: card.shift,
+    });
+  });
+
+  /** Wipe and rebuild the admit card read model from allocation's history (operator). */
+  app.post("/internal/rebuild-cards", async (_req, res) => {
+    res.json(await rebuildCards(pool));
   });
 
   /** Wipe and rebuild a cycle's results from results' history (operator). */

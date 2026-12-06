@@ -57,3 +57,42 @@ export const resultChanges = pgTable(
   },
   (t) => [primaryKey({ columns: [t.cycleId, t.revision, t.candidateId] }), index("result_changes_candidate_idx").on(t.candidateId)],
 );
+
+/** Admit cards as allocation last announced them (admit_card.changed): status, seat, QR link, minimal candidate details. */
+export const cards = pgTable(
+  "cards",
+  {
+    cardId: uuid("card_id").primaryKey(),
+    cycleId: text("cycle_id").notNull(),
+    candidateId: uuid("candidate_id").notNull(),
+    version: integer("version").notNull(),
+    status: text("status").notNull(),
+    /** queued 1, generated 2, superseded 3: a card only moves forward, so late messages are ignored. */
+    rank: smallint("rank").notNull(),
+    priority: text("priority").notNull(),
+    seq: bigint("seq", { mode: "number" }).notNull(),
+    centreId: text("centre_id").notNull(),
+    centreName: text("centre_name").notNull(),
+    centreAddress: text("centre_address"),
+    districtCode: text("district_code").notNull(),
+    shift: smallint("shift").notNull(),
+    seatNo: integer("seat_no").notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+    generatedAt: timestamp("generated_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    supersededReason: text("superseded_reason"),
+    objectKey: text("object_key").notNull(),
+    verifyUrl: text("verify_url").notNull(),
+    initials: text("initials").notNull(),
+    applicationNoEnding: text("application_no_ending").notNull(),
+    dateOfBirth: text("date_of_birth"),
+  },
+  (t) => [index("cards_candidate_idx").on(t.candidateId), index("cards_queue_idx").on(t.cycleId, t.priority, t.status, t.seq)],
+);
+
+/** Public keys this service verifies with (the board's admit card signing key). */
+export const signingKeys = pgTable("signing_keys", {
+  name: text("name").primaryKey(),
+  pem: text("pem").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+});

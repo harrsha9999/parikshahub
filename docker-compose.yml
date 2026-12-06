@@ -365,7 +365,9 @@ services:
     <<: *node
     command: ["node", "services/public-read/dist/main.js"]
     environment: &public-read-env
+      <<: *s3-env
       PORT: "3000"
+      ALLOCATION_URL: http://allocation:3000
       SERVICE_NAME: public-read
       DATABASE_URL: postgres://public_read:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/public_read
       AMQP_URL: *amqp-url

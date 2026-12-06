@@ -7,7 +7,7 @@ import { inTransaction, log, newCause, sendJob, withTrace, type Cause, requestEr
 import { QUEUES } from "./config.js";
 import { generateCandidates, generateCentres } from "./generate.js";
 import { checkInvariants } from "./invariants.js";
-import { cardPublicKeyPem, cardVerifyUrl, releaseCards, verifyCardToken, reissueAllCards } from "./cards.js";
+import { cardPublicKeyPem, cardSnapshots, cardVerifyUrl, releaseCards, verifyCardToken, reissueAllCards } from "./cards.js";
 import type { Storage } from "@ph/storage";
 
 type Traced = Request & { cause: Cause };
@@ -307,6 +307,13 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
       centre: `${card.centre_name} (${card.district_code})`,
       shift: card.shift,
     });
+  });
+
+  /** Every card, in issue order, a page at a time: what the public read model rebuilds itself from. */
+  app.get("/internal/cards", async (req, res) => {
+    const after = z.coerce.number().int().min(0).default(0).parse(req.query.afterSeq ?? 0);
+    const limit = Math.min(z.coerce.number().int().min(1).default(5000).parse(req.query.limit ?? 5000), 10_000);
+    res.json(await cardSnapshots(pool, `k.seq > $1 order by k.seq limit $2`, [after, limit]));
   });
 
   app.get("/admit-cards/public-key", (_req, res) => {

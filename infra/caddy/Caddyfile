@@ -14,8 +14,9 @@
 	encode gzip
 
 	# ---- public ----
+	# Admit card status, PDFs and QR checks come from public-read's own copy: they keep working when allocation is down.
 	handle /verify/* {
-		reverse_proxy allocation:3000
+		reverse_proxy public-read:3000
 	}
 	# Public notices and documents (no personal data): exams and schedules, answer keys, admit card release status.
 	handle /public/exams {
@@ -28,9 +29,8 @@
 		reverse_proxy allocation:3000
 	}
 	# A candidate's own admit card: status and PDF, with candidate id + date of birth (checked by allocation).
-	handle_path /admit-card/* {
-		rewrite * /public/admit-card{path}
-		reverse_proxy allocation:3000
+	handle /admit-card/* {
+		reverse_proxy public-read:3000
 	}
 	handle /admit-cards/public-key {
 		reverse_proxy allocation:3000

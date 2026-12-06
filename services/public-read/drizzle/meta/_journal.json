@@ -8,6 +8,13 @@
       "when": 1796463096852,
       "tag": "0000_numerous_yellow_claw",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796543992546,
+      "tag": "0001_cards",
+      "breakpoints": true
     }
   ]
 }

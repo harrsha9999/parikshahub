@@ -129,6 +129,10 @@ export async function currentKeyVersion(tx: PoolClient, cycleId: string): Promis
 
 /** Queue scoring for one sheet against the current key (if any), inside the caller's transaction. */
 export async function queueScoring(tx: PoolClient, cycleId: string, sheetId: string, cause: Cause, clock: Clock) {
+  // Take turns with key publication (which holds this lock exclusively). Without it a sheet read at the same moment a
+  // key is published is missed by both: ingest sees no key yet, and the key's "score every read sheet" does not see
+  // this sheet yet. Found by the random upload-sequence test. Shared mode: many sheets are read in parallel.
+  await tx.query(`select pg_advisory_xact_lock_shared(hashtext('keyset:' || $1))`, [cycleId]);
   const version = await currentKeyVersion(tx, cycleId);
   if (version === null) return;
   await sendJob(

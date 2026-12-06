@@ -3,7 +3,7 @@ import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import type { PoolClient } from "pg";
 import type { Clock } from "@ph/clock";
-import { sendJob, type Cause } from "@ph/messaging";
+import { newCause, publishEvents, sendJob, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { minutesBefore, type ExamSchedule } from "@ph/contracts";
 import { config, QUEUES } from "./config.js";
@@ -227,6 +227,7 @@ export async function generateCard(
   cardId: string,
   storage: { cards: Storage; photos: Storage },
   clock: Clock,
+  cause: Cause = newCause(),
 ): Promise<"generated" | "skipped"> {
   const { rows } = await tx.query<CardRow>(
     `select k.*, p.application_no, p.full_name, p.date_of_birth, p.photo_key, c.name as centre_name,
@@ -272,6 +273,7 @@ export async function generateCard(
     `update admit_cards set status = 'generated', pdf_sha256 = $2, generated_at = $3 where id = $1`,
     [card.id, sha256, clock.now()],
   );
+  await announceCards(tx, [card.id], cause, clock);
   return "generated";
 }
 
@@ -300,6 +302,7 @@ export async function releaseCards(tx: PoolClient, cycleId: string, cause: Cause
   );
   // Batch in issue order (seq), so queue positions shown to candidates match the order cards are made in.
   const orderedIds = inserted.rows.sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => r.id);
+  await announceCards(tx, orderedIds, cause, clock);
   for (let i = 0; i < orderedIds.length; i += config.bulkBatchSize) {
     const batch = orderedIds.slice(i, i + config.bulkBatchSize);
     await sendJob(
@@ -360,6 +363,7 @@ export async function reissueCard(
     cause,
     clock,
   );
+  await announceCards(tx, [old.id, id], cause, clock);
   return { cardId: id, version };
 }
 
@@ -370,9 +374,9 @@ export async function reissueCard(
  */
 export async function reissueAllCards(tx: PoolClient, cycleId: string, reason: string, cause: Cause, clock: Clock) {
   const now = clock.now();
-  const old = await tx.query<{ candidate_id: string }>(
+  const old = await tx.query<{ id: string; candidate_id: string }>(
     `update admit_cards set status = 'superseded', superseded_at = $2, superseded_reason = $3
-      where cycle_id = $1 and status in ('queued', 'generated') returning candidate_id`,
+      where cycle_id = $1 and status in ('queued', 'generated') returning id, candidate_id`,
     [cycleId, now, reason],
   );
   const inserted = await tx.query<{ id: string; seq: number }>(
@@ -388,9 +392,69 @@ export async function reissueAllCards(tx: PoolClient, cycleId: string, reason: s
     [cycleId, now, old.rows.map((r) => r.candidate_id)],
   );
   const ids = inserted.rows.sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => r.id);
+  await announceCards(tx, [...old.rows.map((r) => r.id as string), ...ids], cause, clock);
   for (let i = 0; i < ids.length; i += config.bulkBatchSize) {
     const batch = ids.slice(i, i + config.bulkBatchSize);
     await sendJob(tx, QUEUES.cardsBulk, { type: "cards.generate_batch", cycleId, aggregateId: batch[0]!, data: { cardIds: batch } }, cause, clock);
   }
   return { reissued: ids.length, batches: Math.ceil(ids.length / config.bulkBatchSize) };
+}
+
+// ---- announcing card changes (for the public read model) ----------------------------------------------------------
+
+/**
+ * Everything the public read model needs about one card: status, seat and centre, the signed QR link, and only the
+ * candidate details the public pages show (initials, application number ending, and the date of birth that proves
+ * who is asking). Same shape in the event and in the rebuild snapshot.
+ */
+export async function cardSnapshots(db: { query: PoolClient["query"] }, where: string, params: unknown[]) {
+  const { rows } = await db.query(
+    `select k.id, k.cycle_id, k.candidate_id, k.version, k.status, k.priority, k.seq, k.centre_id, c.name as centre_name,
+            c.address as centre_address, c.district_code, k.shift, k.seat_no, k.issued_at, k.generated_at,
+            k.superseded_at, k.superseded_reason, k.object_key, p.full_name, p.application_no, p.date_of_birth
+       from admit_cards k
+       join centres c on c.id = k.centre_id
+       left join candidates p on p.id = k.candidate_id
+      where ${where}`,
+    params,
+  );
+  return rows.map((r: any) => ({
+    cardId: r.id as string,
+    cycleId: r.cycle_id as string,
+    candidateId: r.candidate_id as string,
+    version: r.version as number,
+    status: r.status as string,
+    priority: r.priority as string,
+    seq: Number(r.seq),
+    centreId: r.centre_id as string,
+    centreName: r.centre_name as string,
+    centreAddress: (r.centre_address as string | null) ?? null,
+    districtCode: r.district_code as string,
+    shift: r.shift as number,
+    seatNo: r.seat_no as number,
+    issuedAt: r.issued_at,
+    generatedAt: r.generated_at ?? null,
+    supersededAt: r.superseded_at ?? null,
+    supersededReason: r.superseded_reason ?? null,
+    objectKey: r.object_key as string,
+    verifyUrl: cardVerifyUrl(r.id, r.version),
+    initials: initialsOf(r.full_name),
+    applicationNoEnding: String(r.application_no ?? "").slice(-4),
+    dateOfBirth: (r.date_of_birth as string | null) ?? null,
+  }));
+}
+
+export const initialsOf = (name: string | null) =>
+  (name ?? "").split(/\s+/).filter(Boolean).map((w) => `${w[0]!.toUpperCase()}.`).join(" ");
+
+/** Announce the current state of these cards (admit_card.changed), in the caller's transaction. */
+export async function announceCards(tx: PoolClient, cardIds: string[], cause: Cause, clock: Clock) {
+  if (cardIds.length === 0) return 0;
+  const snaps = await cardSnapshots(tx, `k.id = any($1::uuid[])`, [cardIds]);
+  return publishEvents(
+    tx,
+    snaps.map((s) => ({ type: "admit_card.changed", cycleId: s.cycleId, aggregateId: s.cardId, aggregateVersion: s.version, data: s })),
+    cause,
+    clock,
+  );
 }

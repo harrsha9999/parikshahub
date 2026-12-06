@@ -1,3 +1,4 @@
+import { cardChanged, upsertCards } from "./cards.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { inTransaction, log, PermanentError, type Envelope } from "@ph/messaging";
@@ -8,7 +9,7 @@ import { config } from "./config.js";
  *   cycle.clock_set             -> this cycle's clock
  *   results.revision_scheduled  -> load the revision's rows and changes now, before its minute
  */
-export const PROJECTED_EVENTS = ["cycle.clock_set", "results.revision_scheduled"] as const;
+export const PROJECTED_EVENTS = ["cycle.clock_set", "results.revision_scheduled", "admit_card.changed"] as const;
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${config.resultsUrl}${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -84,6 +85,10 @@ const scheduled = z.object({
 });
 
 export async function handleEvent(message: Envelope, tx: PoolClient) {
+  if (message.type === "admit_card.changed") {
+    await upsertCards(tx, [cardChanged.parse(message.data)]);
+    return;
+  }
   if (message.type === "cycle.clock_set") {
     const d = z.object({ cycleId: z.string(), offsetMs: z.int(), setAt: z.number() }).parse(message.data);
     await tx.query(

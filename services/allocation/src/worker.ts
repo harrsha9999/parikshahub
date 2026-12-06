@@ -1,5 +1,5 @@
 import { systemClock } from "@ph/clock";
-import { causedBy, createPool, log, runConsumer, type ConsumerOptions } from "@ph/messaging";
+import { causedBy, createPool, log, runConsumer, type ConsumerOptions, type Cause } from "@ph/messaging";
 import { createStorage, storageFromEnv } from "@ph/storage";
 import { generateCard } from "./cards.js";
 import { BUCKETS, config, QUEUES } from "./config.js";
@@ -25,9 +25,9 @@ const storage = {
 if (kind?.startsWith("cards")) await storage.cards.ensureBucket();
 
 /** A batch is one transaction: killed halfway, none of its cards are marked; redelivered, made cards are skipped. */
-async function generateBatch(cardIds: string[], tx: Parameters<typeof generateCard>[0]) {
+async function generateBatch(cardIds: string[], tx: Parameters<typeof generateCard>[0], cause: Cause) {
   let generated = 0;
-  for (const id of cardIds) if ((await generateCard(tx, id, storage, systemClock)) === "generated") generated++;
+  for (const id of cardIds) if ((await generateCard(tx, id, storage, systemClock, cause)) === "generated") generated++;
   log.info({ cards: cardIds.length, generated, skipped: cardIds.length - generated }, "card batch done");
 }
 
@@ -50,12 +50,12 @@ const workers: Record<string, ConsumerOptions> = {
   "cards-bulk": {
     queue: QUEUES.cardsBulk,
     prefetch: 1,
-    handler: async (message, tx) => generateBatch((message.data as { cardIds: string[] }).cardIds, tx),
+    handler: async (message, tx) => generateBatch((message.data as { cardIds: string[] }).cardIds, tx, causedBy(message)),
   },
   "cards-urgent": {
     queue: QUEUES.cardsUrgent,
     prefetch: 5,
-    handler: async (message, tx) => generateBatch([(message.data as { cardId: string }).cardId], tx),
+    handler: async (message, tx) => generateBatch([(message.data as { cardId: string }).cardId], tx, causedBy(message)),
   },
 };
 
