@@ -55,7 +55,8 @@ for (const n of numbers) {
   const started = Date.now();
   const run = spawnSync("npx", ["vitest", "run", ...files.split(" "), "-t", pattern, "--silent=false"], {
     stdio: "inherit",
-    env: { ...process.env, SEED: seed, RUN_ID: runId, LOG_LEVEL: "warn" },
+    // Scenarios share test files (14 and 18 re-run 12's): each gets its own ids, still fixed by seed + run id.
+    env: { ...process.env, SEED: seed, RUN_ID: `${runId}-${n}`, LOG_LEVEL: "warn" },
   });
   outcome.push({ n, what, passed: run.status === 0, seconds: Math.round((Date.now() - started) / 1000) });
 }
