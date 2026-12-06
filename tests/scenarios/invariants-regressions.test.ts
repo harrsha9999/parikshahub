@@ -236,8 +236,13 @@ describe("admit card read model: status, PDF and QR checks keep working with all
 
   it("answers card status, the PDF and QR checks from its own copy while allocation and its workers are stopped", async () => {
     // A registered candidate with a generated card, as allocation knows it.
-    const cards = (await api<any[]>("GET", `${ALLOC}/internal/cards?afterSeq=0&limit=10000`)).body;
-    const card = cards.find((c) => c.status === "generated" && c.dateOfBirth);
+    let card: any;
+    for (let after = 0; !card; ) {
+      const page = (await api<any[]>("GET", `${ALLOC}/internal/cards?afterSeq=${after}&limit=10000`)).body;
+      if (page.length === 0) break;
+      card = page.find((c) => c.status === "generated" && c.dateOfBirth);
+      after = page[page.length - 1].seq;
+    }
     expect(card, "the demo data has a generated card for a registered candidate").toBeTruthy();
     const token = card.verifyUrl.split("/").pop();
     // The read model has caught up with it.
