@@ -136,11 +136,16 @@ export function Admin({ exam }: PageProps) {
               if (r.ok) setExamId(newExam.id);
             }}
           >
-            <label className="field">Id<input required pattern="[a-z0-9-]{3,40}" value={newExam.id} onChange={(e) => setNewExam({ ...newExam, id: e.target.value })} placeholder="lowercase-and-dashes" /></label>
+            <label className="field">Id (used in web addresses)<input required minLength={3} maxLength={40} pattern="[a-z0-9-]{3,40}" title="3 to 40 lowercase letters, digits or hyphens" value={newExam.id}
+              onChange={(e) => setNewExam({ ...newExam, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-") })} placeholder="for example my-test-2027" /></label>
             <label className="field">Name<input required value={newExam.name} onChange={(e) => setNewExam({ ...newExam, name: e.target.value })} /></label>
             <label className="field">Fee (Rs)<input required type="number" min="1" value={newExam.feeRupees} onChange={(e) => setNewExam({ ...newExam, feeRupees: e.target.value })} /></label>
             <button type="submit">Create exam</button>
           </form>
+          <p className="note">
+            <strong>Exam id rules:</strong> 3 to 40 characters, only lowercase letters (a-z), digits (0-9) and hyphens (-). It
+            appears in web addresses, so capitals and spaces are changed as you type: "Harsha 70MM" becomes "harsha-70mm".
+          </p>
           {examMsg && <p className="note">{examMsg}</p>}
         </details>
         {scheduleMsg && !schedule && <p className="error">{scheduleMsg}</p>}

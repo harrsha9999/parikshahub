@@ -22,7 +22,9 @@ const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 
 /** Request bodies (exported for the OpenAPI generator, scripts/openapi-schemas.mjs). */
 export const cycleSchema = z.object({
-  id: z.string().regex(/^[a-z0-9-]{3,40}$/).optional(),
+  // Used in web addresses: lowercase letters, digits and hyphens. "My Exam 2027" becomes "my-exam-2027".
+  id: z.string().trim().toLowerCase().transform((s) => s.replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, ""))
+    .pipe(z.string().regex(/^[a-z0-9-]{3,40}$/, "3 to 40 lowercase letters, digits or hyphens")).optional(),
   name: z.string().min(1).max(120),
   feePaise: z.int().positive().default(50_000),
 });
