@@ -3,7 +3,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { cycleNowSql, inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
+import { cycleClock, cycleNowSql, inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
+import { config } from "./config.js";
 import { queueNews, recordReceipt } from "./candidates.js";
 import { webhookPublicKeyPem } from "./departments.js";
 
@@ -113,13 +114,63 @@ export function createApp(pool: Pool) {
         where n.created_at < ${cycleNowSql("n.cycle_id")} - interval '5 minutes' ${f} limit 50`,
       params,
     );
-    const v = [...unreached.rows, ...twice.rows, ...stuck.rows];
+    // A registered applicant who is owed news and still has no phone number after 10 minutes of exam time cannot
+    // be told: a violation, not something to wait on. (Ids that never registered exist only in generated test data;
+    // they are counted and labelled, never hidden.)
+    const unreachable = await pool.query(
+      `select n.candidate_id, n.key, 'registered applicant with no phone number' as problem
+         from pending_news n join applicants a on a.candidate_id = n.candidate_id
+         left join contacts c on c.candidate_id = n.candidate_id
+        where c.candidate_id is null and n.created_at < ${cycleNowSql("n.cycle_id")} - interval '10 minutes' ${f} limit 50`,
+      params,
+    );
+    const generated = await pool.query<{ n: number }>(
+      `select count(*)::int as n from pending_news n where not exists (select 1 from applicants a where a.candidate_id = n.candidate_id) ${f}`,
+      params,
+    );
+    // Nobody skipped: every published result revision owes news to its candidates (all of them for the first,
+    // those whose result changed for a correction). Each must be notified, or waiting for a number, after 10 minutes.
+    const published = await fetch(`${config.resultsUrl}/internal/published-revisions`, { signal: AbortSignal.timeout(20_000) })
+      .then((r) => (r.ok ? (r.json() as Promise<Array<{ cycleId: string; revision: number; publishedAt: string; owedNews: number }>>) : null))
+      .catch(() => null);
+    const missing: Array<{ cycleId: string; revision: number; owed: number; queued: number; problem: string }> = [];
+    let checkedRevisions = 0;
+    if (published) {
+      const due = [];
+      for (const r of published.filter((x) => !cycle || x.cycleId === cycle)) {
+        const now = (await cycleClock(pool, r.cycleId)).now().getTime();
+        if (new Date(r.publishedAt).getTime() < now - 10 * 60_000) due.push(r);
+      }
+      const keys = due.map((r) => `result:${r.cycleId}:r${r.revision}`);
+      const queued = new Map<string, number>();
+      if (keys.length) {
+        const counts = await pool.query<{ key: string; n: number }>(
+          `select key, sum(n)::int as n from (
+             select key, count(*) as n from notifications where key = any($1::text[]) group by key
+             union all
+             select key, count(*) as n from pending_news where key = any($1::text[]) group by key) t group by key`,
+          [keys],
+        );
+        for (const c of counts.rows) queued.set(c.key, c.n);
+      }
+      for (const r of due) {
+        checkedRevisions++;
+        const q = queued.get(`result:${r.cycleId}:r${r.revision}`) ?? 0;
+        if (q < r.owedNews) missing.push({ cycleId: r.cycleId, revision: r.revision, owed: r.owedNews, queued: q, problem: "candidates never queued for this revision's news" });
+      }
+    }
+    const v = [...unreached.rows, ...twice.rows, ...stuck.rows, ...unreachable.rows, ...missing];
+    const ok = v.length === 0 && published !== null;
     res.json([
       {
         invariant: 9,
         name: "Every candidate is notified through at least one channel, never twice on the same channel",
-        ok: v.length === 0,
-        detail: v.length === 0 ? `ok; ${inProgress.rows[0]!.n} notification(s) still in progress; ${waiting.rows[0]!.n} waiting for a phone number` : `${unreached.rowCount} unreached, ${twice.rowCount} sent twice on one channel, ${stuck.rowCount} owed and not sent`,
+        ok,
+        detail: !published
+          ? "results did not answer: cannot check that every candidate in a published result was told"
+          : ok
+            ? `ok; ${checkedRevisions} published revision(s) fully queued; ${inProgress.rows[0]!.n} notification(s) still in progress; ${waiting.rows[0]!.n} waiting for a phone number (${generated.rows[0]!.n} of them generated test ids that never registered)`
+            : `${unreached.rowCount} unreached, ${twice.rowCount} sent twice on one channel, ${stuck.rowCount} owed and not sent, ${unreachable.rowCount} registered applicant(s) with no phone, ${missing.length} revision(s) with candidates never queued`,
         violations: v,
       },
     ]);

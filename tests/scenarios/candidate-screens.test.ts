@@ -122,6 +122,15 @@ describe("candidate screens through the public gateway", () => {
     for (const i of items) await api("POST", `${E}/objection-items/${i.id}/decision`, { decision: i.question_no === 3 ? "upheld" : "rejected", decidedBy: "expert-1" });
     const decided = await call("GET", `/public/applicants/${id}/objections/${batchId}?dob=2001-07-14`);
     expect(decided.body.items.map((i: any) => [i.questionNo, i.status])).toEqual([[3, "upheld"], [9, "rejected"]]);
+
+    // Paying the fee and an objection is two payments, not a double charge: invariant 1 holds for this exam.
+    const fee = await waitFor(
+      () => api("GET", `${REG}/internal/invariants?cycle=${cycleId}`).then((r) => r.body as Array<{ ok: boolean; name: string; detail: string }>),
+      (checks) => checks.every((c) => c.ok),
+      "registration's invariants to hold",
+      30_000,
+    );
+    expect(fee.map((c) => c.ok)).toEqual(fee.map(() => true));
   }, 180_000);
 
   it("an expert reads an unreadable sheet from its scan and submits the reading", async () => {

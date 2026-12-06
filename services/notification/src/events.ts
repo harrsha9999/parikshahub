@@ -30,7 +30,8 @@ export async function handleEvent(message: Envelope, tx: PoolClient) {
       return;
     case "applicant.registered": {
       const d = readApplicantRegistered(message.version, message.data); // v1 or v2 (scenario 17)
-      if (!d.phone) return; // events written before phone was added carry none
+      await tx.query(`insert into applicants (candidate_id, cycle_id) values ($1, $2) on conflict do nothing`, [d.applicantId, message.cycleId]);
+      if (!d.phone) return; // events written before phone was added carry none: owed news waits (and invariant 9 says so)
       await tx.query(
         `insert into contacts (candidate_id, cycle_id, phone, full_name) values ($1, $2, $3, $4)
          on conflict (candidate_id) do update set phone = excluded.phone, full_name = excluded.full_name`,

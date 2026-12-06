@@ -105,6 +105,16 @@ export function createApp(pool: Pool) {
     res.json(rows);
   });
 
+  /** Every revision that has been published, and how many candidates it owes news to (invariant 9 counts them). */
+  app.get("/internal/published-revisions", async (_req, res) => {
+    const { rows } = await pool.query(
+      `select cycle_id as "cycleId", revision, published_at as "publishedAt",
+              case when revision = 1 then rows else changed end as "owedNews"
+         from revisions where published_at is not null order by cycle_id, revision`,
+    );
+    res.json(rows);
+  });
+
   app.get("/internal/cycles/:cycleId/revisions/:revision/changes", async (req, res) => {
     const after = (req.query.after as string | undefined) ?? "00000000-0000-0000-0000-000000000000";
     const { rows } = await pool.query(

@@ -38,7 +38,7 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
             count(o.id) filter (where o.status = 'paid') as paid_orders,
             count(l.id) filter (where l.kind = 'fee_waiver') as waivers
        from applicants a
-       left join payment_orders o on o.applicant_id = a.id
+       left join payment_orders o on o.applicant_id = a.id and o.purpose = 'exam_fee' -- objection payments are not the fee
        left join ledger_entries l on l.applicant_id = a.id and l.kind = 'fee_waiver'
       where true ${cycleFilter}
       group by a.id, a.fee_status

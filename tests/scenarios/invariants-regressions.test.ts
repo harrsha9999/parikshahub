@@ -15,6 +15,7 @@ const RES = process.env.RESULTS_URL ?? "http://127.0.0.1:3004";
 const PUB = process.env.PUBLIC_READ_URL ?? "http://127.0.0.1:3005";
 const SIM = process.env.SIMULATORS_URL ?? "http://127.0.0.1:4000";
 const ALLOC = process.env.ALLOCATION_URL ?? "http://127.0.0.1:3002";
+const NOTIFY = process.env.NOTIFICATION_URL ?? "http://127.0.0.1:3006";
 const GATEWAY = process.env.GATEWAY_URL ?? "http://127.0.0.1:8080";
 const SEED = Number(process.env.SEED ?? 42);
 
@@ -179,6 +180,30 @@ describe("review claims, owed notifications and department access", () => {
     await evaluation.query(`update review_tasks set claimed_until = now() - interval '1 minute' where sheet_id = $1`, [claim.body.id]);
     const res = await api("POST", `${E}/review/${claim.body.id}`, { reviewer: "asha", responses: "A".repeat(150) });
     expect(res.status).toBe(409);
+  });
+
+  it("invariant 9 fails for a registered applicant owed news with no phone, and not for a generated test id", async () => {
+    const cycleId = newCycle("reach");
+    const applicant = randomUUID();
+    const generatedId = randomUUID();
+    const check = () => api("GET", `${NOTIFY}/internal/invariants?cycle=${cycleId}`).then((r) => r.body[0]);
+    // News owed for 11 minutes: to a real applicant (registered, no number yet) and to an id that never registered.
+    await notification.query(`insert into applicants (candidate_id, cycle_id) values ($1, $2)`, [applicant, cycleId]);
+    for (const id of [applicant, generatedId]) {
+      await notification.query(
+        `insert into pending_news (candidate_id, key, cycle_id, text, created_at) values ($1, $2, $3, 'your result is out', now() - interval '11 minutes')`,
+        [id, `reach:${cycleId}`, cycleId],
+      );
+    }
+    let inv = await check();
+    expect(inv.ok).toBe(false);
+    expect(inv.violations).toEqual([expect.objectContaining({ candidate_id: applicant, problem: "registered applicant with no phone number" })]);
+    expect(inv.detail).toContain("1 registered applicant(s) with no phone");
+
+    // The number arrives: the news goes out and the violation clears; the generated id stays labelled, not hidden.
+    await notification.query(`insert into contacts (candidate_id, cycle_id, phone) values ($1, $2, '9000000003')`, [applicant, cycleId]);
+    inv = await waitFor(check, (i) => i.ok, "invariant 9 to pass once the number arrives");
+    expect(inv.detail).toContain("1 waiting for a phone number (1 of them generated test ids that never registered)");
   });
 
   it("sends news that was waiting for a phone number once the number arrives", async () => {

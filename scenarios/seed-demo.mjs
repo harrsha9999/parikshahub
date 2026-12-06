@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { DEMO_SCHEDULE } from "./demo-schedule.mjs";
+import { demoDepartments } from "./demo-departments.mjs";
 /**
  * Demo data, created by `docker compose up` (the one-shot `seed` service). Idempotent: if the demo cycle already has
  * published results it does nothing. Everything goes through the services' own APIs, as a real operator would.
  *
  * Cycle "demo-2027": 200 registered applicants (with phones and dates of birth) plus a generated crowd of 19,800,
- * 40 centres in 10 districts, an allocation, admit cards, a scored and normalised exam, 5 departments with webhooks,
+ * 40 centres in 10 districts, an allocation, admit cards, a scored and normalised exam, 40 departments with webhooks,
  * and revision 1 of the results published.
  */
 const CYCLE = process.env.DEMO_CYCLE ?? "demo-2027";
@@ -121,15 +122,7 @@ await until("marks normalised", async () => (await call("GET", `${URL.evaluation
 log("exam scored and normalised");
 
 const hook = (code) => `http://simulators:4000/department/${code}/webhook`;
-await call("PUT", `${URL.results}/cycles/${CYCLE}/departments`, {
-  departments: [
-    { code: "REV", name: "Revenue Department", posts: 120, webhookUrl: hook("REV") },
-    { code: "PWD", name: "Public Works Department", posts: 80, webhookUrl: hook("PWD") },
-    { code: "EDU", name: "School Education", posts: 60, webhookUrl: hook("EDU") },
-    { code: "HLT", name: "Health and Family Welfare", posts: 30, webhookUrl: hook("HLT") },
-    { code: "AGR", name: "Agriculture", posts: 10, webhookUrl: hook("AGR") },
-  ],
-});
+await call("PUT", `${URL.results}/cycles/${CYCLE}/departments`, { departments: demoDepartments(hook) });
 let pub;
 await until("results scheduled", async () => {
   pub = await call("POST", `${URL.results}/cycles/${CYCLE}/publications`, { publishAt: new Date(Date.now() + 15_000).toISOString(), reason: "first publication" });

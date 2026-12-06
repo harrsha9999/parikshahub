@@ -103,3 +103,12 @@ export const cycleClocks = pgTable("cycle_clocks", {
   offsetMs: bigint("offset_ms", { mode: "number" }).notNull(),
   setAt: bigint("set_at", { mode: "number" }).notNull(),
 });
+
+/**
+ * Everyone who registered (from applicant.registered), with or without a phone number. Invariant 9 uses it to tell
+ * a real applicant we cannot reach (a violation) from an id that only exists in generated test data.
+ */
+export const applicants = pgTable("applicants", {
+  candidateId: uuid("candidate_id").primaryKey(),
+  cycleId: text("cycle_id").notNull(),
+});

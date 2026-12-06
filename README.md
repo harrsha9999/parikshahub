@@ -24,7 +24,7 @@ docker compose up -d --build
 
 This starts everything: 6 services and their workers, Postgres, RabbitMQ, Redis, SeaweedFS (S3), the simulators
 (payment gateway, scanning hub, SMS, WhatsApp, department endpoints), Caddy, and a one-shot `seed` that creates the
-demo cycle `demo-2027` (20,000 candidates, allocation, admit cards, scored exam, 5 departments, results published).
+demo cycle `demo-2027` (20,000 candidates, allocation, admit cards, scored exam, 40 departments, results published).
 First build: a few minutes. Then open **http://localhost:8080**.
 
 ```bash
