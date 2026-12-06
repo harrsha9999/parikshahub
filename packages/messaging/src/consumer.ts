@@ -55,14 +55,23 @@ export async function runConsumer(pool: Pool, amqpUrl: string, options: Consumer
   await declareTopology(channel, options);
   await channel.prefetch(prefetch);
 
+  // The worker must exit (and Docker restart it) whenever it can no longer receive messages: the connection closes,
+  // the CHANNEL closes (RabbitMQ closes it when a delivery stays unacknowledged past its consumer timeout, for
+  // example after the machine slept), or the broker cancels the consumer (queue deleted). Otherwise the process
+  // stays up and silently consumes nothing.
+  let markClosed: (err: Error | undefined) => void = () => undefined;
   const closed = new Promise<Error | undefined>((resolve) => {
     let lastError: Error | undefined;
+    markClosed = (err) => resolve(err ?? lastError);
     connection.on("error", (err: Error) => (lastError = err));
     connection.on("close", () => resolve(lastError));
+    channel.on("error", (err: Error) => (lastError = err));
+    channel.on("close", () => resolve(lastError ?? new Error("broker channel closed")));
   });
 
   const { consumerTag } = await channel.consume(queue, (msg) => {
     if (msg) void handleOne(msg);
+    else markClosed(new Error(`the broker cancelled the consumer of ${queue}`));
   });
   log.info({ queue, consumerName, prefetch }, "consumer started");
 
