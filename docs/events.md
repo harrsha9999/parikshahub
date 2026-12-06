@@ -38,8 +38,9 @@ Exchange: `ph.events` (topic; routing key = event type). Jobs go straight to a q
 | `applicant.photo_updated` | 1 | registration | allocation (reissues the card, urgent) | applicantId, photoVersion, photoKey, sha256 |
 | `site.settings_changed` | 1 | registration | allocation (board name on admit cards) | platformName, boardName, tagline, helpdesk, changedAt (newest wins) |
 | `cycle.scheduled` | 1 | registration | allocation (printed on admit cards) | cycleId, scheduledAt (newest wins), examName, shifts[{shift, date, starts, ends}], reportingMinutesBefore, gateClosesMinutesBefore, instructions[], helpdesk |
-| `cycle.clock_set` | 1 | registration | results, public-read | cycleId, offsetMs, setAt (newest wins) |
+| `cycle.clock_set` | 1 | registration | results, public-read, allocation, evaluation, notification (each keeps `cycle_clocks`) | cycleId, offsetMs, setAt (newest wins) |
 | `allocation.completed` | 1 | allocation | (audit) | runId, active, inputHash, outputHash, stats |
+| `admit_card.changed` | 1 | allocation | public-read (card status, PDF and QR read model) | cardId, cycleId, candidateId, version, status (queued/generated/superseded), priority, seq, centre, shift, seatNo, issuedAt, generatedAt, supersededAt, supersededReason, objectKey, verifyUrl, initials, applicationNoEnding, dateOfBirth. Upserts are ordered by status rank, so a late "queued" never undoes "generated". |
 | `allocation.candidates_moved` | 1 | allocation | notification | cycleId, amendment, centreId, centreName, candidateIds[] |
 | `sheet.quarantined` | 1 | evaluation | (alert; ops) | sheetId, sha256, hubId, problem |
 | `marks.normalised` | 1 | evaluation | results (builds the merit list) | cycleId, keyVersion, normVersion, candidates, inputHash |

@@ -93,7 +93,7 @@ docker compose logs | grep <traceId>
 
 ## Demo logins
 
-Four staff roles, one per group of people in the brief. Staff sign in on the **Admin** and **Operations console**
+Four staff roles, one per group of people in the brief. Staff sign in on the **Admin**, **Sheet review** and **Operations console**
 pages (or send HTTP basic auth to the APIs). Demo credentials for generated data; they are listed here for
 reviewers and never shown on the website.
 
@@ -104,9 +104,10 @@ reviewers and never shown on the website.
 | `hub` | `ph-hub-demo` | a scanning agency hub | sheet uploads only |
 | `department` | `ph-department-demo` | a recruiting department (demo: Public Works, PWD) | its own selections feed only |
 
-Candidates do not log in: results and their own admit card take the candidate id and date of birth; anyone can check
-an admit card by its QR code. The public site (home notices, answer keys, results, admit cards) reads only public
-endpoints, so everything on it comes from the services' data.
+Candidates do not log in: they **apply** (with photo), **pay** at the gateway's checkout (simulated), file and pay
+**objections**, and see their **admit card** and **result** with their id and date of birth; anyone can check an admit
+card by its QR code. Experts read unreadable answer sheets on the **Sheet review** page. The public site reads only
+public endpoints, so everything on it comes from the services' data.
 
 To publish an exam's schedule (it is data, entered by staff) and re-issue its admit cards in the current layout:
 ```bash
@@ -127,7 +128,7 @@ packages/messaging      envelope, outbox, inbox, retries, dead-letter queues, tr
 packages/contracts      the simulated sheet format; versioned event readers
 packages/clock          the injectable clock;  packages/storage  S3 helper
 simulators              gateway, scanning hub, SMS, WhatsApp, departments, each with fault switches
-apps/web                React + Vite: operations console, result lookup, admit card check
+apps/web                React + Vite: apply/pay, objections, admit card, results, QR check; sheet review, admin, operations
 tests/scenarios         one test file per scenario group;  scenarios/run.mjs  the runner
 load                    k6 load test;  infra  Postgres init, Caddy, SeaweedFS keys;  docs  the documents
 ```

@@ -197,23 +197,23 @@ corrupt and a SIGKILLed worker.
   upload, hashing, review, quarantine and scoring around it are real.
 - **Logins** are per-role HTTP basic auth at the entry point with published demo passwords. A production system
   would use the board's identity provider and per-user accounts.
-- **No candidate admit card page.** Candidates look up results with id + date of birth, but card status and download
-  go through staff APIs in this build. There are no screens for applying, paying, objections or review either.
-- **Card status and QR checks have no read model of their own.** Allocation serves both, so they go down with it,
-  against the brief. The queue position is also counted live (fine at tens of thousands, slow at 9 lakh).
+- **Screens are plain.** Candidates apply, add a photo, pay (the gateway simulator plays the hosted checkout), file
+  and pay objections and see decisions; experts review sheets. They are functional pages, not a designed product.
+- **Card queue position** is counted from public-read's own card table at request time (fine at tens of thousands;
+  at 9 lakh it would be precomputed per batch).
 - **Late joiners.** A consumer queue created after an event was published misses it; read models rebuild through
   service APIs, but there is no generic outbox replay to a new consumer yet.
 - **Centres that never report attendance** are not detected by the gate: it knows only centres that sent records or
   closed a shift. It needs the list of expected centres from allocation.
-- **Injectable time is partial.** Publication and result visibility follow the cycle's clock; review claims,
-  notification receipt timeouts and webhook back-off use real time.
-- **Seeds do not fix everything.** The seed reaches the data generators and property tests, but several tests still
-  use random cycle and candidate ids.
+- **Physical events keep real time.** A sheet's arrival at a hub and webhook signature timestamps use the wall clock
+  (a receiver checks signatures against its own clock); every deadline and business timestamp follows the exam's.
+- **Replaying a run exactly** needs a fresh database as well as SEED and RUN_ID, because data from earlier runs stays.
 - **Late registration events.** A date of birth that arrives after a revision is written does not change that
   revision; that candidate cannot look the result up until a correction is published.
-- **Notification invariant** reports, but does not fail on, recipients whose phone number never arrives (bulk
-  scale-test candidates have none).
-- **OpenAPI** lists every public and department route, but many request and response bodies are generic objects.
+- **Bulk test candidates have no phone.** Invariant 9 fails for a registered applicant who cannot be reached, and
+  for any published revision with candidates never queued; ids made only by the data generators (never registered)
+  are counted and labelled as such, not treated as people.
+- **OpenAPI response bodies** are mostly generic objects; request bodies are generated from the validating schemas.
 - **Result day capacity.** One 2-vCPU machine sustains about 250 lookups/s, below the brief's average of ~560/s.
 - **Simulator state** (gateway orders, vendor stats) is in memory; restarting the simulators forgets it.
 - Reservation categories, waiver verification, and the objection window deadline are not modelled.

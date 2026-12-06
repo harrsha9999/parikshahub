@@ -25,9 +25,9 @@ Every requirement in the brief, where it is met, and the evidence. Status as of 
 | Consumers cope with duplicates, late, out-of-order, older or newer shapes | Met | inbox; aggregate versions and timestamps; event readers v1/v2 (scenario 17) |
 | Long-running processes coordinated through events, with a clear answer on failure | Met | revision coordinator: rescoring → blocked (with reason) → normalised → `marks.normalised` → results; retries each pass; nothing published from a partial state |
 | Files in object storage, not the database | Met | SeaweedFS (S3): photos, admit cards, sheet images |
-| Read models for card status, result lookups and QR checks, rebuildable, up when services are not | Partly (card status and QR: not met) | result lookups: public-read (scenario 12, 18). Card status and QR checks are served by allocation, not yet a separate read model |
+| Read models for card status, result lookups and QR checks, rebuildable, up when services are not | Met | public-read serves result lookups, card status (with queue position), the card PDF and QR checks from its own tables, fed by `admit_card.changed` and the public signing key; rebuildable (`POST /internal/rebuild-cards`). Test: works with allocation and every card worker stopped (invariants-regressions) |
 | Answer keys and normalisation are versioned data | Met | `key_sets`/`answer_keys`; `normalisation_versions` with statistics and input hash |
-| Time can be told | Partly | per-cycle clock for publication and visibility; review claims, receipt timeouts and webhook back-off use real time |
+| Time can be told | Met | one clock per exam in every service (`cycle.clock_set` → `cycle_clocks`): publication minute, result visibility, application and payment times, review-claim expiry, SMS/WhatsApp receipt waits, webhook back-off and 48-hour give-up. Test: exam-clock.test.ts moves one exam 11 minutes, then 2 days, with no waiting |
 | Every request, job and event traceable from one id | Met | `traceId` in every envelope and log line; `x-trace-id` header |
 
 ## Facts and constraints (page 3 of the brief)
@@ -42,7 +42,7 @@ Every requirement in the brief, where it is met, and the evidence. Status as of 
 | Normalisation formula, 2 decimals | computed in Postgres `numeric`, population standard deviation, rounding half away from zero; SD 0 gives the overall mean | scenario 10; checked by hand on the live site (18.81) |
 | Merit: normalised marks, then fewer wrong answers, then earlier date of birth | one `row_number()` with exactly this order | scenarios 14, 18 |
 | Result day: 20 lakh lookups in the first hour, 9 lakh notifications in 30 minutes | lookups from a read model with Redis, no database query on the hot path; SMS at 95/s and the rest by WhatsApp, 20 in flight per worker | load test in operations.md; WhatsApp measured at 462/s on one worker (7.3 lakh in ~26 min) |
-| Departments: about 40, signed notifications for their posts | any number of departments per cycle; Ed25519-signed webhooks with a gap-free sequence, retried for 48 hours, plus a feed | scenario 14; live test A2 |
+| Departments: about 40, signed notifications for their posts | any number of departments per cycle; Ed25519-signed webhooks with a gap-free sequence, retried for 48 hours, plus a feed | 40 departments in the demo (scenarios/demo-departments.mjs); scenario 14; live test A2 |
 
 ## Invariants
 
@@ -68,7 +68,7 @@ See the table in [solution.md](solution.md#6-scenario-status): all 18 have autom
 | Requirement | Status | Where |
 |---|---|---|
 | Automated tests for every scenario and invariant, including failure cases | Met | `tests/scenarios/*`, `packages/messaging/test`, unit and property tests |
-| Scenario runner: one command, injects faults, checks every invariant, repeatable from a seed | Partly (some tests use unseeded ids) | `scenarios/run.mjs` (`--seed`), ops invariant report |
+| Scenario runner: one command, injects faults, checks every invariant, repeatable from a seed | Met | `scenarios/run.mjs --seed N` prints SEED and RUN_ID; every id, phone number and random choice in the tests comes from tests/support/seed.ts; ops invariant report |
 | At least one invariant tested with random sequences | Met | fast-check: allocation (invariants 2, 3), sequences of cancellations, sequences of uploads (invariant 4), scoring |
 | Scaled-down load test of result lookups with numbers and the struggle point | Met | `load/results-lookup.js`; numbers in operations.md |
 
@@ -91,7 +91,7 @@ See the table in [solution.md](solution.md#6-scenario-status): all 18 have autom
 | Source code, simulators, tests, runner, load test, meaningful commits | In the repository |
 | README: one-command setup, tests, runner, load test, scaling, logins, live URL, video link, document index | README.md (video link added by the candidate) |
 | Solution document | docs/solution.md |
-| OpenAPI for every public and department endpoint; event and queue catalogue incl. department verification | docs/openapi.yaml (many bodies are generic objects), docs/events.md |
+| OpenAPI for every public and department endpoint; event and queue catalogue incl. department verification | docs/openapi.yaml: 82 paths; 25 request bodies carry JSON Schemas generated from the zod schemas the services validate with (scripts/openapi-schemas.mjs); docs/events.md |
 | Operations document | docs/operations.md |
 | Live deployment with demo data and role logins | https://20-219-78-87.sslip.io |
 | Walkthrough video (3 min) | recorded by the candidate |
