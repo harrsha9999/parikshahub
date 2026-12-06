@@ -3,13 +3,12 @@
 #
 # Public (no login): the web app (/), result lookups (/results/*, application id + date of birth), admit card QR
 # checks (/verify/*), the keys departments and card checkers verify signatures with.
-# Staff APIs: one login per role (HTTP basic auth over HTTPS). These are DEMO logins, published in the README:
-# password = ph-<role>-demo. Only bcrypt hashes are stored here.
-#   operator   everything          finance    registration (payments, ledger, refunds)
-#   expert     evaluation + results (keys, objections, normalisation, publication)
-#   hub        sheet uploads        reviewer   the human review queue
-#   helpdesk   read-only (GET) on registration, allocation, evaluation, results
-#   department the Public Works (PWD) selections feed, and no other department's
+# Staff APIs: four roles, from the people in the brief (HTTP basic auth over HTTPS). These are DEMO logins, listed
+# in the README for reviewers: password = ph-<role>-demo. Only bcrypt hashes are stored here.
+#   admin       the board's own staff: everything (allocation, admit cards, payments, publication, settings, console)
+#   expert      subject experts: answer keys, objections, normalisation, and reading unreadable sheets
+#   hub         a scanning agency hub: sheet uploads only
+#   department  a recruiting department (demo: Public Works, PWD): its own selections feed only
 
 {$SITE_ADDRESS::80} {
 	encode gzip
@@ -55,73 +54,33 @@
 	# ---- staff APIs, by role ----
 	handle_path /api/ops/* {
 		basic_auth {
-			operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+			admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 		}
 		reverse_proxy ops:3000
 	}
 	handle_path /api/registration/* {
-		@read method GET HEAD
-		handle @read {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				finance $2a$14$8cvTmPN9ydsCKFIdInTGuuCRxu9EE5tet0E/P8W9Vt0yUxOudIRD.
-				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
-			}
-			reverse_proxy registration:3000
+		basic_auth {
+			admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 		}
-		handle {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				finance $2a$14$8cvTmPN9ydsCKFIdInTGuuCRxu9EE5tet0E/P8W9Vt0yUxOudIRD.
-			}
-			reverse_proxy registration:3000
-		}
+		reverse_proxy registration:3000
 	}
 	handle_path /api/allocation/* {
-		@read method GET HEAD
-		handle @read {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
-			}
-			reverse_proxy allocation:3000
+		basic_auth {
+			admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 		}
-		handle {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-			}
-			reverse_proxy allocation:3000
-		}
+		reverse_proxy allocation:3000
 	}
 	handle_path /api/evaluation/* {
 		handle /hubs/* {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 				hub $2a$14$LPWvoy/CCBqcdeHaUci10u/MSChptItea3uhSwQNYk/Z00Hj29QgK
-			}
-			reverse_proxy evaluation:3000
-		}
-		@review path /review/* /cycles/*/review/*
-		handle @review {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				reviewer $2a$14$W5cL/gFK70.Cs4thcoeWjenQiGrL4Tb1d3gI..ixcbwLAKU5qKguG
-			}
-			reverse_proxy evaluation:3000
-		}
-		@read method GET HEAD
-		handle @read {
-			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
-				reviewer $2a$14$W5cL/gFK70.Cs4thcoeWjenQiGrL4Tb1d3gI..ixcbwLAKU5qKguG
-				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
 			}
 			reverse_proxy evaluation:3000
 		}
 		handle {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
 			}
 			reverse_proxy evaluation:3000
@@ -131,16 +90,15 @@
 		@read method GET HEAD
 		handle @read {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
-				helpdesk $2a$14$3QbsuXB7W/UY9JJLpbe8qe5wnNRHI0xPHptGIm/1eKawvNEukzJba
 			}
 			reverse_proxy results:3000
 		}
+		# Publishing and corrections are the board's decision.
 		handle {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
-				expert $2a$14$L3h28aK2tArkLwW7uVB1OulFiwbg6ZaEpvzH6mD4LUTRA0tEjb2Mi
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 			}
 			reverse_proxy results:3000
 		}
@@ -148,11 +106,11 @@
 	handle_path /api/notification/* {
 		handle /departments/* {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 				department $2a$14$8pmckBPCFq.qgdm29.9sDu4HPxhCSaMhESPzID8UuO.gOqC60Vvwm
 			}
 			# A department login reads its own department only. The demo login "department" is Public Works (PWD).
-			@own expression `{http.auth.user.id} == "operator" || ({http.auth.user.id} == "department" && {http.request.uri.path}.startsWith("/departments/PWD/"))`
+			@own expression `{http.auth.user.id} == "admin" || ({http.auth.user.id} == "department" && {http.request.uri.path}.startsWith("/departments/PWD/"))`
 			handle @own {
 				reverse_proxy notification:3000
 			}
@@ -162,14 +120,14 @@
 		}
 		handle {
 			basic_auth {
-				operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+				admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 			}
 			reverse_proxy notification:3000
 		}
 	}
 	handle_path /sim/* {
 		basic_auth {
-			operator $2a$14$XvZK10UxSsg/xUqmpN8Yc.s/j9m4fe1YpNmBU080YQ5YYw9uR2Mqm
+			admin $2a$14$F2tnlisO2AYeNqF1jp0jAu0CNbx1eyGbypWFP8FMUNYqvODChKtWi
 		}
 		reverse_proxy simulators:4000
 	}

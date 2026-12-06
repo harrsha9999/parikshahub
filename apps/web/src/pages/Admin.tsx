@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useState } from "react";
+import type { PageProps } from "../main.js";
+import { dataChanged, dateTime, type Schedule } from "../data.js";
+import { StaffLogin, signOut, staffFetch, staffUser } from "../staff.js";
+
+interface Settings { platformName: string; boardName: string; tagline: string; helpdesk: string }
+interface Announcement { id: string; title: string; body: string; linkLabel: string | null; linkHref: string | null; publishedAt: string; removedAt: string | null }
+
+const emptySchedule = (): Schedule => ({
+  examName: "",
+  shifts: [{ shift: 1, date: "", starts: "10:00", ends: "12:30" }],
+  reportingMinutesBefore: 60,
+  gateClosesMinutesBefore: 30,
+  instructions: [],
+  helpdesk: "",
+});
+
+/** Reads an API answer: the body, or a readable error (the services explain what was wrong). */
+async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; data: any; message: string }> {
+  const res = await staffFetch(url, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  const issues = Array.isArray(data?.issues) ? data.issues.map((i: any) => `${(i.path ?? []).join(".")}: ${i.message}`).join("; ") : "";
+  return { ok: res.ok, data, message: res.ok ? "Saved." : res.status === 401 ? "Your login cannot do this." : `${data?.error ?? `HTTP ${res.status}`}${issues ? ` (${issues})` : ""}` };
+}
+
+/**
+ * The board's admin page: everything the public site shows is edited here (site names, each exam's schedule,
+ * announcements), and admit cards can be re-issued after a change. Nothing on the public site is hard-coded.
+ */
+export function Admin({ exam }: PageProps) {
+  const [signedIn, setSignedIn] = useState(staffUser() !== null);
+  const [denied, setDenied] = useState(false);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsMsg, setSettingsMsg] = useState("");
+  const [examId, setExamId] = useState(exam?.id ?? "");
+  const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [scheduleMsg, setScheduleMsg] = useState("");
+  const [news, setNews] = useState<Announcement[]>([]);
+  const [draft, setDraft] = useState({ title: "", body: "", linkLabel: "", linkHref: "" });
+  const [newsMsg, setNewsMsg] = useState("");
+  const [newExam, setNewExam] = useState({ id: "", name: "", feeRupees: "500" });
+  const [examMsg, setExamMsg] = useState("");
+
+  const loadSettings = useCallback(async () => {
+    const res = await staffFetch("/api/registration/settings");
+    if (res.status === 401) {
+      setDenied(true);
+      return;
+    }
+    setDenied(false);
+    setSettings(await res.json());
+  }, []);
+
+  const loadExam = useCallback(async (id: string) => {
+    if (!id) return;
+    setScheduleMsg("");
+    const res = await staffFetch(`/api/registration/cycles/${encodeURIComponent(id)}`);
+    if (!res.ok) {
+      setSchedule(null);
+      setScheduleMsg(res.status === 404 ? "No exam with this id." : `HTTP ${res.status}`);
+      return;
+    }
+    const cycle = await res.json();
+    setSchedule(cycle.schedule ?? { ...emptySchedule(), examName: cycle.name });
+    const n = await staffFetch(`/api/registration/cycles/${encodeURIComponent(id)}/announcements`);
+    setNews(n.ok ? await n.json() : []);
+  }, []);
+
+  useEffect(() => {
+    if (signedIn) void loadSettings();
+  }, [signedIn, loadSettings]);
+  useEffect(() => {
+    if (signedIn && !denied && exam && !examId) setExamId(exam.id);
+  }, [exam, signedIn, denied, examId]);
+  useEffect(() => {
+    if (signedIn && !denied && examId) void loadExam(examId);
+  }, [signedIn, denied, examId, loadExam]);
+
+  if (!signedIn || denied) {
+    return (
+      <>
+        <div className="page-head"><div><h1>Admin</h1><p>Site settings, exam schedules and announcements.</p></div></div>
+        {denied && <div className="card"><p className="error">This login cannot open the admin page. Sign in as admin.</p></div>}
+        <StaffLogin role="admin" onDone={() => { setSignedIn(true); setDenied(false); void loadSettings(); }} />
+      </>
+    );
+  }
+
+  const setShift = (i: number, patch: Partial<Schedule["shifts"][number]>) =>
+    setSchedule((s) => (s ? { ...s, shifts: s.shifts.map((x, j) => (j === i ? { ...x, ...patch } : x)) } : s));
+
+  return (
+    <>
+      <div className="page-head">
+        <div><h1>Admin</h1><p>Signed in as {staffUser()}. Everything on the public site is edited here.</p></div>
+        <button className="secondary" onClick={() => { signOut(); setSignedIn(false); }}>Sign out</button>
+      </div>
+
+      <div className="card">
+        <h2>Site settings</h2>
+        {settings && (
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const r = await send("/api/registration/settings", "PUT", settings);
+              setSettingsMsg(r.message);
+              if (r.ok) dataChanged();
+            }}
+          >
+            <label className="field">Platform name<input required value={settings.platformName} onChange={(e) => setSettings({ ...settings, platformName: e.target.value })} /></label>
+            <label className="field">Board name<input required value={settings.boardName} onChange={(e) => setSettings({ ...settings, boardName: e.target.value })} /></label>
+            <label className="field">Tagline<input value={settings.tagline} onChange={(e) => setSettings({ ...settings, tagline: e.target.value })} /></label>
+            <label className="field">Helpdesk<input value={settings.helpdesk} onChange={(e) => setSettings({ ...settings, helpdesk: e.target.value })} /></label>
+            <div><button type="submit">Save settings</button> <span className="note">{settingsMsg}</span></div>
+            <p className="note">Admit cards printed from now on carry the new board name; use "Re-issue admit cards" below to update existing ones.</p>
+          </form>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>Exam</h2>
+        <div className="inline">
+          <label className="field">Exam id<input value={examId} onChange={(e) => setExamId(e.target.value.trim())} placeholder="e.g. demo-2027" /></label>
+          <button type="button" className="secondary" onClick={() => void loadExam(examId)}>Open</button>
+        </div>
+        <details style={{ marginTop: 12 }}>
+          <summary>Create a new exam</summary>
+          <form
+            className="inline"
+            style={{ marginTop: 10 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const r = await send("/api/registration/cycles", "POST", { id: newExam.id, name: newExam.name, feePaise: Math.round(Number(newExam.feeRupees) * 100) });
+              setExamMsg(r.ok ? `Created ${newExam.id}. Now publish its schedule below; it appears on the public site once it has one.` : r.message);
+              if (r.ok) setExamId(newExam.id);
+            }}
+          >
+            <label className="field">Id<input required pattern="[a-z0-9-]{3,40}" value={newExam.id} onChange={(e) => setNewExam({ ...newExam, id: e.target.value })} placeholder="lowercase-and-dashes" /></label>
+            <label className="field">Name<input required value={newExam.name} onChange={(e) => setNewExam({ ...newExam, name: e.target.value })} /></label>
+            <label className="field">Fee (Rs)<input required type="number" min="1" value={newExam.feeRupees} onChange={(e) => setNewExam({ ...newExam, feeRupees: e.target.value })} /></label>
+            <button type="submit">Create exam</button>
+          </form>
+          {examMsg && <p className="note">{examMsg}</p>}
+        </details>
+        {scheduleMsg && !schedule && <p className="error">{scheduleMsg}</p>}
+      </div>
+
+      {schedule && (
+        <div className="card">
+          <h2>Schedule of {examId}</h2>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const body = { ...schedule, instructions: schedule.instructions.filter((x) => x.trim().length > 0) };
+              const r = await send(`/api/registration/cycles/${encodeURIComponent(examId)}/schedule`, "PUT", body);
+              setScheduleMsg(r.message);
+              if (r.ok) dataChanged();
+            }}
+          >
+            <label className="field">Exam name<input required value={schedule.examName} onChange={(e) => setSchedule({ ...schedule, examName: e.target.value })} /></label>
+            <table>
+              <thead><tr><th>Shift</th><th>Date</th><th>Starts</th><th>Ends</th><th /></tr></thead>
+              <tbody>
+                {schedule.shifts.map((x, i) => (
+                  <tr key={i}>
+                    <td><select value={x.shift} onChange={(e) => setShift(i, { shift: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</select></td>
+                    <td><input required type="date" value={x.date} onChange={(e) => setShift(i, { date: e.target.value })} /></td>
+                    <td><input required type="time" value={x.starts} onChange={(e) => setShift(i, { starts: e.target.value })} /></td>
+                    <td><input required type="time" value={x.ends} onChange={(e) => setShift(i, { ends: e.target.value })} /></td>
+                    <td>{schedule.shifts.length > 1 && <button type="button" className="secondary" onClick={() => setSchedule({ ...schedule, shifts: schedule.shifts.filter((_, j) => j !== i) })}>Remove</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {schedule.shifts.length < 3 && (
+              <div><button type="button" className="secondary" onClick={() => setSchedule({ ...schedule, shifts: [...schedule.shifts, { shift: schedule.shifts.length + 1, date: "", starts: "10:00", ends: "12:30" }] })}>Add a shift</button></div>
+            )}
+            <div className="inline">
+              <label className="field">Report (minutes before start)<input type="number" min="0" max="240" value={schedule.reportingMinutesBefore} onChange={(e) => setSchedule({ ...schedule, reportingMinutesBefore: Number(e.target.value) })} /></label>
+              <label className="field">Gate closes (minutes before start)<input type="number" min="0" max="240" value={schedule.gateClosesMinutesBefore} onChange={(e) => setSchedule({ ...schedule, gateClosesMinutesBefore: Number(e.target.value) })} /></label>
+            </div>
+            <label className="field">Instructions printed on the admit card (one per line)
+              <textarea rows={7} value={schedule.instructions.join("\n")} onChange={(e) => setSchedule({ ...schedule, instructions: e.target.value.split("\n") })} />
+            </label>
+            <label className="field">Helpdesk for this exam<input value={schedule.helpdesk ?? ""} onChange={(e) => setSchedule({ ...schedule, helpdesk: e.target.value })} /></label>
+            <div>
+              <button type="submit">Publish schedule</button>{" "}
+              <button
+                type="button"
+                className="secondary"
+                onClick={async () => {
+                  if (!confirm("Re-issue every current admit card of this exam? Old cards will show INVALID.")) return;
+                  const r = await send(`/api/allocation/cycles/${encodeURIComponent(examId)}/admit-cards/reissue`, "POST", { reason: "exam details changed by the board" });
+                  setScheduleMsg(r.ok ? `Re-issuing ${r.data.reissued.toLocaleString("en-IN")} admit cards in the background.` : r.message);
+                }}
+              >
+                Re-issue admit cards
+              </button>{" "}
+              <span className="note">{scheduleMsg}</span>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {schedule && (
+        <div className="card">
+          <h2>Announcements for {examId}</h2>
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const body = { title: draft.title, body: draft.body, ...(draft.linkLabel && draft.linkHref ? { linkLabel: draft.linkLabel, linkHref: draft.linkHref } : {}) };
+              const r = await send(`/api/registration/cycles/${encodeURIComponent(examId)}/announcements`, "POST", body);
+              setNewsMsg(r.ok ? "Published." : r.message);
+              if (r.ok) {
+                setDraft({ title: "", body: "", linkLabel: "", linkHref: "" });
+                void loadExam(examId);
+                dataChanged();
+              }
+            }}
+          >
+            <label className="field">Title<input required value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
+            <label className="field">Details<textarea rows={3} value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })} /></label>
+            <div className="inline">
+              <label className="field">Link text (optional)<input value={draft.linkLabel} onChange={(e) => setDraft({ ...draft, linkLabel: e.target.value })} /></label>
+              <label className="field">Link (#/page or https://)<input value={draft.linkHref} onChange={(e) => setDraft({ ...draft, linkHref: e.target.value })} /></label>
+            </div>
+            <div><button type="submit">Publish announcement</button> <span className="note">{newsMsg}</span></div>
+          </form>
+          <table style={{ marginTop: 12 }}>
+            <thead><tr><th>Published</th><th>Title</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {news.map((a) => (
+                <tr key={a.id}>
+                  <td>{dateTime(a.publishedAt)}</td>
+                  <td>{a.title}<div className="note">{a.body}</div></td>
+                  <td>{a.removedAt ? <span className="badge warn">removed</span> : <span className="badge ok">shown</span>}</td>
+                  <td>
+                    {!a.removedAt && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={async () => {
+                          const r = await send(`/api/registration/announcements/${a.id}`, "DELETE");
+                          setNewsMsg(r.ok ? "Removed." : r.message);
+                          void loadExam(examId);
+                          dataChanged();
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {news.length === 0 && <tr><td colSpan={4} className="note">No announcements yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}

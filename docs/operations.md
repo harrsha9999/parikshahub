@@ -8,7 +8,7 @@
 | Machine | Azure `Standard_D2as_v5`: 2 vCPU, 8 GB RAM (+4 GB swap), 64 GB Standard SSD, Ubuntu 24.04, South India |
 | Runtime | Docker Compose: the same `docker-compose.yml` as a laptop; 35 containers |
 | Secrets | generated on the server with `openssl rand` into `.env` (never committed); SeaweedFS keys in a server-only file |
-| Logins | role logins at Caddy; demo passwords published in the README |
+| Logins | four role logins at Caddy (admin, expert, hub, department); demo passwords in the README only |
 | Deploy | `ssh … 'cd ~/parikshahub && git pull && sudo docker compose up -d --build'` |
 | Scenario runner on the live system | `ssh … 'cd ~/parikshahub && sudo docker compose run --rm scenario 12'` |
 

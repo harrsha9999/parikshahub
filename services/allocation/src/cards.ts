@@ -58,6 +58,7 @@ export interface CardContent {
   cardId: string;
   version: number;
   boardName: string;
+  platformName: string;
   /** The schedule the board published (cycle.scheduled); null if none yet: the card says the date is to be announced. */
   schedule: ExamSchedule | null;
   rollNo: string;
@@ -184,7 +185,7 @@ export async function renderCardPdf(c: CardContent): Promise<Buffer> {
   doc.font("Helvetica").fontSize(8).fillColor("#555555");
   doc.text("Invigilator's signature: ____________________", L, 780);
   doc.text("Candidate's signature (at the centre): ____________________", L + 260, 780);
-  doc.text(`Issued by the ${c.boardName} through ${config.platformName}.`, L, 800, { width: W, align: "center" });
+  doc.text(`Issued by the ${c.boardName} through ${c.platformName}.`, L, 800, { width: W, align: "center" });
   doc.end();
   return done;
 }
@@ -213,6 +214,8 @@ interface CardRow {
   district_code: string;
   ground_floor: boolean;
   scribe_room: boolean;
+  board_name: string | null;
+  platform_name: string | null;
 }
 
 /**
@@ -227,7 +230,9 @@ export async function generateCard(
 ): Promise<"generated" | "skipped"> {
   const { rows } = await tx.query<CardRow>(
     `select k.*, p.application_no, p.full_name, p.date_of_birth, p.photo_key, c.name as centre_name,
-            c.address as centre_address, c.district_code, s.ground_floor, s.scribe_room, e.schedule
+            c.address as centre_address, c.district_code, s.ground_floor, s.scribe_room, e.schedule,
+            (select board_name from site_settings where key = 'site') as board_name,
+            (select platform_name from site_settings where key = 'site') as platform_name
        from admit_cards k
        join candidates p on p.id = k.candidate_id
        join centres c on c.id = k.centre_id
@@ -244,7 +249,8 @@ export async function generateCard(
   const pdf = await renderCardPdf({
     cardId: card.id,
     version: card.version,
-    boardName: config.boardName,
+    boardName: card.board_name ?? config.boardName,
+    platformName: card.platform_name ?? config.platformName,
     schedule: card.schedule,
     rollNo: rollNumber(card.centre_id, card.shift, card.seat_no),
     applicationNo: card.application_no ?? "-",

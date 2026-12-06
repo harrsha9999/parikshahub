@@ -10,7 +10,7 @@ import yaml  # pip install pyyaml
 
 base = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080"
 spec = yaml.safe_load(open("docs/openapi.yaml"))
-auth = "Basic " + base64.b64encode(b"operator:ph-operator-demo").decode()
+auth = "Basic " + base64.b64encode(b"admin:ph-admin-demo").decode()
 fill = {"cycleId": "probe-cycle", "candidateId": "not-a-uuid", "applicantId": "not-a-uuid", "runId": "not-a-uuid",
         "centreId": "X", "hubId": "HUB-PROBE", "batchId": "B-PROBE", "sheetRef": "S0", "version": "abc", "revision": "abc",
         "code": "ZZZ", "sheetId": "not-a-uuid", "itemId": "not-a-uuid", "token": "garbage", "shift": "9"}

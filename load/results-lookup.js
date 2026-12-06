@@ -10,7 +10,7 @@ import encoding from "k6/encoding";
 const BASE = __ENV.BASE || "http://caddy:80";
 const CYCLE = __ENV.CYCLE || "demo-2027";
 const REVISION = __ENV.REVISION || "1";
-const AUTH = "Basic " + encoding.b64encode(`operator:${__ENV.OPERATOR_PASSWORD || "ph-operator-demo"}`);
+const AUTH = "Basic " + encoding.b64encode(`admin:${__ENV.ADMIN_PASSWORD || "ph-admin-demo"}`);
 const STEPS = [100, 250, 500, 1000, 2000];
 const STEP_SECONDS = 20;
 

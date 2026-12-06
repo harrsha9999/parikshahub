@@ -1,16 +1,16 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useExams, type Exam } from "./data.js";
+import { Admin } from "./pages/Admin.js";
 import { AdmitCard } from "./pages/AdmitCard.js";
 import { AnswerKeys } from "./pages/AnswerKeys.js";
 import { Home } from "./pages/Home.js";
-import { Logins } from "./pages/Logins.js";
 import { Operations } from "./pages/Operations.js";
 import { ResultLookup } from "./pages/ResultLookup.js";
 import { VerifyCard } from "./pages/VerifyCard.js";
 import "./styles.css";
 
-export interface PageProps { exam: Exam | null }
+export interface PageProps { exam: Exam | null; helpdesk?: string }
 
 /** A small app does not need a routing library: the page is the part of the address after "#". */
 const PAGES: Record<string, { title: string; staff?: boolean; render: (p: PageProps) => React.ReactElement }> = {
@@ -20,7 +20,7 @@ const PAGES: Record<string, { title: string; staff?: boolean; render: (p: PagePr
   "/results": { title: "Result", render: (p) => <ResultLookup {...p} /> },
   "/verify": { title: "Verify a card", render: () => <VerifyCard /> },
   "/ops": { title: "Operations console", staff: true, render: () => <Operations /> },
-  "/logins": { title: "Demo logins", staff: true, render: () => <Logins /> },
+  "/admin": { title: "Admin", staff: true, render: (p) => <Admin {...p} /> },
 };
 
 function currentPath() {
@@ -30,7 +30,7 @@ function currentPath() {
 
 function App() {
   const [path, setPath] = useState(currentPath());
-  const { platform, board, exams, failed } = useExams();
+  const { platform, board, tagline, helpdesk, exams, failed } = useExams();
   const [examId, setExamId] = useState<string | null>(localStorage.getItem("ph-exam"));
   useEffect(() => {
     const onHash = () => setPath(currentPath());
@@ -51,10 +51,10 @@ function App() {
       <header className="masthead">
         <div className="masthead-inner">
           <a className="brand" href="#/">
-            <span className="brand-mark">PH</span>
+            <span className="brand-mark">{(platform.match(/[A-Z]/g)?.join("") || platform.slice(0, 1)).slice(0, 2)}</span>
             <span>
               <span className="brand-name">{platform}</span>
-              <span className="brand-sub">{board ? `${board} · ` : ""}Recruitment examinations</span>
+              <span className="brand-sub">{[board, tagline].filter(Boolean).join(" · ")}</span>
             </span>
           </a>
           {exams && exams.length > 0 && (
@@ -90,7 +90,7 @@ function App() {
         {exams && exams.length === 0 && !PAGES[path]!.staff && path !== "/verify" && (
           <div className="card"><p>No examination has been announced yet.</p></div>
         )}
-        {PAGES[path]!.render({ exam })}
+        {PAGES[path]!.render({ exam, helpdesk })}
       </main>
       <footer className="footer">
         {platform}{board ? ` for the ${board}` : ""} · Candidates never need to log in: use your candidate id and date of birth. ·

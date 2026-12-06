@@ -216,7 +216,10 @@ corrupt and a SIGKILLed worker.
 - **OpenAPI** lists every public and department route, but many request and response bodies are generic objects.
 - **Result day capacity.** One 2-vCPU machine sustains about 250 lookups/s, below the brief's average of ~560/s.
 - **Simulator state** (gateway orders, vendor stats) is in memory; restarting the simulators forgets it.
-- Reservation categories, waiver verification by finance, and the objection window deadline are not modelled.
+- Reservation categories, waiver verification, and the objection window deadline are not modelled.
+- **Roles are coarse on purpose:** four logins (admin, expert, hub, department) instead of one per job. Finance and
+  helpdesk staff use the admin login; a production system would use the board's identity provider and per-person
+  accounts with finer permissions.
 
 ## 8. Where AI was used, and how its output was checked
 

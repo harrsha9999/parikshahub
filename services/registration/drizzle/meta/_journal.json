@@ -29,6 +29,13 @@
       "when": 1796502265244,
       "tag": "0003_exam_schedule",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796530161585,
+      "tag": "0004_settings_announcements",
+      "breakpoints": true
     }
   ]
 }

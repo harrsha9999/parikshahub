@@ -223,3 +223,11 @@ export const examSchedules = pgTable("exam_schedules", {
   schedule: jsonb("schedule").notNull(),
   scheduledAt: bigint("scheduled_at", { mode: "number" }).notNull(),
 });
+
+/** The board's names as the admin last set them (site.settings_changed): printed on admit cards. Newest wins. */
+export const siteSettings = pgTable("site_settings", {
+  key: text("key").primaryKey(),
+  boardName: text("board_name").notNull(),
+  platformName: text("platform_name").notNull(),
+  changedAt: bigint("changed_at", { mode: "number" }).notNull(),
+});

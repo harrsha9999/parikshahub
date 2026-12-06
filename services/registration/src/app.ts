@@ -3,8 +3,8 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, publishEvent, withTrace, type Cause, requestError } from "@ph/messaging";
-import { examScheduleSchema } from "@ph/contracts";
+import { inTransaction, log, newCause, publishEvent, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
+import { announcementSchema, examScheduleSchema, siteSettingsSchema, type SiteSettings } from "@ph/contracts";
 import { applicationSchema, registerApplicant } from "./applicants.js";
 import { config } from "./config.js";
 import { Conflict, NotFound } from "./cycles.js";
@@ -83,13 +83,66 @@ export function createApp(pool: Pool, photos: Storage) {
     res.json(result);
   });
 
-  /** Public: the board and its exams that have a published schedule (no personal data). */
-  app.get("/public/exams", async (_req, res) => {
+  // ---- site settings and announcements (admin) ----
+  async function currentSettings(): Promise<SiteSettings> {
+    const { rows } = await pool.query<{ value: SiteSettings }>(`select value from site_settings where key = 'site'`);
+    return rows[0]?.value ?? { platformName: config.platformName, boardName: config.boardName, tagline: "Recruitment examinations", helpdesk: "" };
+  }
+  app.get("/settings", async (_req, res) => {
+    res.json(await currentSettings());
+  });
+  app.put("/settings", async (req, res) => {
+    const settings = siteSettingsSchema.parse(req.body);
+    await inTransaction(pool, async (tx) => {
+      const now = systemClock.now();
+      await tx.query(
+        `insert into site_settings (key, value, updated_at) values ('site', $1, $2)
+         on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`,
+        [JSON.stringify(settings), now],
+      );
+      // Allocation prints the board name on admit cards.
+      await publishEvent(tx, { type: "site.settings_changed", cycleId: "site", aggregateId: "site", data: { ...settings, changedAt: now.getTime() } }, causeOf(req), systemClock);
+    });
+    res.json(settings);
+  });
+
+  app.get("/cycles/:cycleId/announcements", async (req, res) => {
     const { rows } = await pool.query(
-      `select id, name, fee_paise as "feePaise", created_at as "openedAt", schedule
-         from cycles where schedule is not null order by created_at desc`,
+      `select id, title, body, link_label as "linkLabel", link_href as "linkHref", published_at as "publishedAt", removed_at as "removedAt"
+         from announcements where cycle_id = $1 order by published_at desc`,
+      [req.params.cycleId],
     );
-    res.json({ platform: config.platformName, board: config.boardName, exams: rows });
+    res.json(rows);
+  });
+  app.post("/cycles/:cycleId/announcements", async (req, res) => {
+    const a = announcementSchema.parse(req.body);
+    const exists = await pool.query(`select 1 from cycles where id = $1`, [req.params.cycleId]);
+    if (!exists.rowCount) throw new NotFound("no such cycle");
+    const id = randomUUID();
+    await pool.query(
+      `insert into announcements (id, cycle_id, title, body, link_label, link_href, published_at) values ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, req.params.cycleId, a.title, a.body, a.linkLabel ?? null, a.linkHref ?? null, systemClock.now()],
+    );
+    res.status(201).json({ id });
+  });
+  app.delete("/announcements/:id", async (req, res) => {
+    const id = z.uuid().parse(req.params.id);
+    const { rowCount } = await pool.query(`update announcements set removed_at = $2 where id = $1 and removed_at is null`, [id, systemClock.now()]);
+    if (!rowCount) throw new NotFound("no such announcement, or already removed");
+    res.json({ removed: id });
+  });
+
+  /** Public: the site's settings, and every exam with a published schedule and its current announcements. */
+  app.get("/public/exams", async (_req, res) => {
+    const settings = await currentSettings();
+    const { rows } = await pool.query(
+      `select c.id, c.name, c.fee_paise as "feePaise", c.created_at as "openedAt", c.schedule,
+              coalesce((select json_agg(json_build_object('id', a.id, 'title', a.title, 'body', a.body, 'linkLabel', a.link_label,
+                                                          'linkHref', a.link_href, 'publishedAt', a.published_at) order by a.published_at desc)
+                          from announcements a where a.cycle_id = c.id and a.removed_at is null), '[]') as announcements
+         from cycles c where c.schedule is not null order by c.created_at desc`,
+    );
+    res.json({ platform: settings.platformName, board: settings.boardName, tagline: settings.tagline, helpdesk: settings.helpdesk, exams: rows });
   });
 
   app.get("/cycles/:cycleId", async (req, res) => {
@@ -186,7 +239,7 @@ export function createApp(pool: Pool, photos: Storage) {
 
   // ---- operations ----
   app.get("/internal/invariants", async (req, res) => {
-    res.json(await checkInvariants(pool, req.query.cycle as string | undefined));
+    res.json(await withStatementTimeout(pool, 25_000, (db) => checkInvariants(db, req.query.cycle as string | undefined)));
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

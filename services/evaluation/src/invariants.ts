@@ -49,9 +49,11 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
   );
   // Traceability: every score names a sheet with that hash, and an existing key version.
   const untraceable = await pool.query(
+    // Anti-joins written as left joins: one hash join each, instead of a lookup per score (1.2M scores: minutes).
     `select x.sheet_id, x.key_version from scores x
-      where (not exists (select 1 from sheets s where s.id = x.sheet_id and s.sha256 = x.sheet_sha256)
-         or not exists (select 1 from key_sets k where k.cycle_id = x.cycle_id and k.version = x.key_version)) ${xf}
+       left join sheets s on s.id = x.sheet_id and s.sha256 = x.sheet_sha256
+       left join key_sets k on k.cycle_id = x.cycle_id and k.version = x.key_version
+      where (s.id is null or k.version is null) ${xf}
       limit 50`,
     params,
   );
@@ -59,10 +61,9 @@ export async function checkInvariants(pool: Pool, cycleId?: string): Promise<Inv
   const nf = cycleId ? `and m.cycle_id = $1` : "";
   const untraceableNorm = await pool.query(
     `select m.candidate_id, m.norm_version from normalised_marks m
-      where (not exists (select 1 from scores x where x.sheet_id = m.sheet_id and x.key_version = m.key_version
-                                                  and x.raw_quarters = m.raw_quarters)
-         or not exists (select 1 from normalisation_versions v where v.cycle_id = m.cycle_id and v.version = m.norm_version
-                                                                and v.key_version = m.key_version)) ${nf}
+       left join scores x on x.sheet_id = m.sheet_id and x.key_version = m.key_version and x.raw_quarters = m.raw_quarters
+       left join normalisation_versions v on v.cycle_id = m.cycle_id and v.version = m.norm_version and v.key_version = m.key_version
+      where (x.sheet_id is null or v.version is null) ${nf}
       limit 50`,
     params,
   );

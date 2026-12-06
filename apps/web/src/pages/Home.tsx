@@ -1,13 +1,13 @@
 import type { PageProps } from "../main.js";
 import { dateTime, longDate, minutesBefore, rupees, useExamNotices } from "../data.js";
 
-interface Notice { at: string; title: string; detail?: string; link?: { href: string; label: string } }
+interface Notice { at: string; title: string; detail?: string; link?: { href: string; label: string }; board?: boolean }
 
 /**
  * The exam's home: every notice is built from what the services have published (answer keys, admit card release,
  * result revisions, the schedule), newest first. Nothing on this page is typed in by hand.
  */
-export function Home({ exam }: PageProps) {
+export function Home({ exam, helpdesk }: PageProps) {
   const n = useExamNotices(exam?.id ?? null);
   if (!exam) return null;
   const s = exam.schedule;
@@ -31,6 +31,9 @@ export function Home({ exam }: PageProps) {
       detail: r.revision === 1 ? `${r.rows.toLocaleString("en-IN")} candidates` : `${r.reason}. ${r.changed.toLocaleString("en-IN")} candidates affected.`,
       link: { href: "#/results", label: "Check your result" },
     });
+  }
+  for (const a of exam.announcements) {
+    notices.push({ at: a.publishedAt, title: a.title, detail: a.body || undefined, link: a.linkLabel && a.linkHref ? { href: a.linkHref, label: a.linkLabel } : undefined, board: true });
   }
   if (n?.nextPublicationAt) {
     notices.push({ at: n.nextPublicationAt, title: "Result to be published", detail: `At ${dateTime(n.nextPublicationAt)}, for everyone at once` });
@@ -66,7 +69,7 @@ export function Home({ exam }: PageProps) {
               <li key={`${x.at}-${x.title}`}>
                 <div className="when">{dateTime(x.at)}</div>
                 <div className="what">
-                  <strong>{x.title}</strong>
+                  <strong>{x.title}</strong>{x.board && <> <span className="badge info">notice</span></>}
                   {x.detail && <div className="note">{x.detail}</div>}
                   {x.link && <a href={x.link.href}>{x.link.label} →</a>}
                 </div>
@@ -97,7 +100,7 @@ export function Home({ exam }: PageProps) {
             <p className="qa"><strong>Where is my admit card?</strong> Open <a href="#/card">Admit card</a> with your candidate id and date of birth. While cards are being made it shows your place in the queue.</p>
             <p className="qa"><strong>Why did my marks change?</strong> Every correction is a numbered revision with a reason. <a href="#/results">Result</a> shows yours, before and after.</p>
             <p className="qa"><strong>Is my old admit card still valid?</strong> Scan its QR code or use <a href="#/verify">Verify a card</a>. A replaced card shows INVALID.</p>
-            {s.helpdesk && <p className="note">Helpdesk: {s.helpdesk}</p>}
+            {(s.helpdesk || helpdesk) && <p className="note">Helpdesk: {s.helpdesk || helpdesk}</p>}
           </div>
         </div>
       </div>

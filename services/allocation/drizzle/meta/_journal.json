@@ -36,6 +36,13 @@
       "when": 1796502303324,
       "tag": "0004_schedules_addresses",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796530173768,
+      "tag": "0005_site_settings",
+      "breakpoints": true
     }
   ]
 }

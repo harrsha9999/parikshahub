@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-/** The staff login for this tab only (sessionStorage), sent as HTTP basic auth on each request. */
-const AUTH_KEY = "ph-staff-auth";
-const authed = (url: string) => {
-  const auth = sessionStorage.getItem(AUTH_KEY);
-  return fetch(url, auth ? { headers: { authorization: `Basic ${auth}` } } : {});
-};
+import { StaffLogin, staffFetch as authed } from "../staff.js";
 
 interface Check { invariant: number; name: string; ok: boolean; detail: string; service: string }
 interface Queue { name: string; ready: number; inFlight: number; consumers: number; deadLetter: boolean }
@@ -21,8 +16,6 @@ export function Operations() {
   const [cycle, setCycle] = useState("");
   const [cycleView, setCycleView] = useState<any>(null);
   const [needLogin, setNeedLogin] = useState(false);
-  const [user, setUser] = useState("operator");
-  const [password, setPassword] = useState("");
 
   const refresh = useCallback(async () => {
     setError("");
@@ -42,8 +35,18 @@ export function Operations() {
   }, []);
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 15000);
-    return () => clearInterval(t);
+    // One check at a time: the next starts 30 s after the previous one finished, never on top of it.
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = async () => {
+      await refresh();
+      if (!stop) timer = setTimeout(() => void loop(), 30_000);
+    };
+    timer = setTimeout(() => void loop(), 30_000);
+    return () => {
+      stop = true;
+      clearTimeout(timer);
+    };
   }, [refresh]);
 
   async function loadCycle(e: React.FormEvent) {
@@ -69,24 +72,7 @@ export function Operations() {
         <button className="secondary" onClick={() => void refresh()}>Refresh</button>
       </div>
       {error && <p className="error">{error}</p>}
-      {needLogin && (
-        <div className="card">
-          <h2>Staff login</h2>
-          <form
-            className="inline"
-            onSubmit={(e) => {
-              e.preventDefault();
-              sessionStorage.setItem(AUTH_KEY, btoa(`${user}:${password}`));
-              setPassword("");
-              void refresh();
-            }}
-          >
-            <label className="field">User<input value={user} onChange={(e) => setUser(e.target.value)} /></label>
-            <label className="field">Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="see Demo logins" /></label>
-            <button type="submit">Log in</button>
-          </form>
-        </div>
-      )}
+      {needLogin && <StaffLogin role="admin" onDone={() => void refresh()} />}
 
       <div className="grid tiles" style={{ marginBottom: 18 }}>
         <div className="tile"><div className="label">Invariant checks passing</div><div className="value">{checks ? `${passing} / ${checks.length}` : "-"}</div></div>

@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
+import { inTransaction, log, newCause, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { explainChange } from "./explain.js";
 import { decideObjection, decisionSchema, fileObjections, objectionSchema } from "./objections.js";
@@ -329,7 +329,7 @@ export function createApp(pool: Pool, storage: Storage) {
   });
 
   app.get("/internal/invariants", async (req, res) => {
-    res.json(await checkInvariants(pool, req.query.cycle as string | undefined));
+    res.json(await withStatementTimeout(pool, 25_000, (db) => checkInvariants(db, req.query.cycle as string | undefined)));
   });
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

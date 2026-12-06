@@ -10,23 +10,23 @@ Tested 6 December 2026. Each test says what to do, what should happen, and what 
 | B2 | Same, date of birth `01/01/2001` | "No result for these details" | PASS |
 | B3 | Click **Verify an admit card**. Paste `b55a0d11-fb00-4cb7-afed-4a407206c3fc.2.Qx3uZWse6MSXakEu8pC9gB-7BZNabbaKWpZ-tasQ5SZQZ1wrrG_lN8qviHJaSwbhvUgybYi4azz1aTH1Raj7AQ` (the current card, version 2), click **Verify** | VALID, Exam Centre 14, shift 3, initials only | PASS |
 | B4 | Change the last 3 characters of that token, **Verify** | INVALID, signature check failed | PASS |
-| B5 | Click **Operations console** | A login box; after `operator` / `ph-operator-demo`, 13 invariant checks | was FAIL (bug 1); **fixed**: login box shown |
+| B5 | Click **Operations console** | A sign-in box; after `admin` / `ph-admin-demo`, the invariant checks | was FAIL (bug 1); **fixed**: login box shown |
 | B6 | Lookup while the server is restarting | A clear error message | was FAIL: blank page (bug 2); **fixed** |
 | B8 | Click **Your admit card**. Candidate `f741f9ab-d0ed-4e3a-8c76-567793c06480`, date of birth `17/08/2001`, **Show my card** | Version 2, ready, centre C014 shift 3 seat 81, **Download the PDF** | PASS (new page) |
 | B9 | Same with date of birth `01/01/2001` | "No admit card for these details" | PASS |
 | B10 | Click **Download the PDF** | PDF with name, application no, centre, shift, seat, photo, QR | PASS |
 | B11 | **Verify an admit card** with the old version 1: `48bf1d24-5cdf-4c20-883d-c51f07d928d7.1.JcUVMOJON-xCTGmQ89AqOWqMenITgT6nx0NRLE9vwHYVoUdtzBWCHbpQ85twikmvCpsIMEAQM3LEYqQSLxAJAw` | INVALID, "replaced: photo updated" | PASS (invariant 8) |
-| B7 | Click **Demo logins** | 7 roles and passwords | PASS |
+| B7 | Website shows no passwords anywhere (the demo logins page was removed; they are in the README) | none shown | PASS |
 
 ## Access tests (command line)
 
 | # | Test | Expected | Result |
 |---|---|---|---|
-| A1 | Each of the 7 logins on each staff area | Only its own area; others refused | PASS |
+| A1 | Each of the 4 logins (admin, expert, hub, department) on each staff area | Only its own area; others refused; old logins refused | PASS |
 | A2 | `department` login on another department's feed (REV) | 403 | PASS |
-| A3 | Read-only `helpdesk` tries to publish results | 401 | PASS |
+| A3 | `expert` tries to publish results (the board's decision) | 401 | PASS |
 | A4 | Forged payment gateway callback | 401 | PASS |
-| A5 | Admit card PDF for helpdesk | a real PDF | PASS |
+| A5 | Admit card PDF for admin | a real PDF | PASS |
 | A6 | A candidate downloads their own admit card, no staff login | allowed with id + date of birth | was FAIL (bug 4); **fixed** |
 | A8 | Card status or PDF with a wrong or missing date of birth | 404 | PASS |
 | A7 | Every response carries `x-trace-id` | yes | PASS |

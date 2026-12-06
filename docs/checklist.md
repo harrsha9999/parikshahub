@@ -11,7 +11,7 @@ Every requirement in the brief, where it is met, and the evidence. Status as of 
 | Stop, kill or restart any single component and watch the rest cope | Met | scenarios 4, 11, 13 kill workers; 12 stops evaluation, scorers and results; README commands |
 | Tests, scenario runner and load test run the same way | Met | `docker compose run --rm tests` · `scenario <n>` · `load` |
 | Simulators with fault switches: gateway, SMS, WhatsApp, scanning hub, department | Met | `simulators/`: slow replies, duplicate/held/dropped callbacks, lying status, refund timeouts; 100/s limit and 2% silent drops; late receipts and outage; broken uploads, duplicate batches, illegible and corrupt sheets; endpoints down per department |
-| Deployed at a public URL with demo data and a login for each role | Met | https://20-219-78-87.sslip.io; seed; 7 role logins |
+| Deployed at a public URL with demo data and a login for each role | Met | https://20-219-78-87.sslip.io; seed; 4 role logins (admin, expert, hub, department); everything public is configured on the Admin page |
 
 ## Architecture
 

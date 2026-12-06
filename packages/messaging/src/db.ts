@@ -53,3 +53,19 @@ export async function inTransaction<T>(pool: pg.Pool, fn: (tx: pg.PoolClient) =>
     client.release();
   }
 }
+
+/**
+ * Run read-only checks on one connection with a time limit, so a slow check answers with an error instead of
+ * running on after the caller gave up (repeated console refreshes would otherwise pile up). Used by the invariant
+ * endpoints.
+ */
+export async function withStatementTimeout<T>(pool: pg.Pool, ms: number, fn: (db: pg.Pool) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query(`set statement_timeout = ${Math.max(1000, Math.floor(ms))}`);
+    return await fn(client as unknown as pg.Pool);
+  } finally {
+    await client.query("reset statement_timeout").catch(() => undefined);
+    client.release();
+  }
+}

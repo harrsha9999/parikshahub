@@ -117,3 +117,9 @@ button:disabled { opacity: 0.6; cursor: default; }
 .note { color: var(--muted); font-size: 13px; }
 .error { color: var(--bad); font-size: 14px; }
 .verdict { font-size: 28px; font-weight: 800; }
+
+.stack { display: grid; gap: 12px; max-width: 760px; }
+.stack .field { display: grid; gap: 4px; }
+textarea { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; width: 100%; }
+td input, td select { width: 100%; }
+details summary { cursor: pointer; color: var(--brand); font-size: 14px; }

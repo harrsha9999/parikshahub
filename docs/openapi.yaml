@@ -16,6 +16,14 @@ components:
       type: http
       scheme: basic
   schemas:
+    SiteSettings:
+      type: object
+      required: [platformName, boardName]
+      properties: { platformName: { type: string }, boardName: { type: string }, tagline: { type: string }, helpdesk: { type: string } }
+    Announcement:
+      type: object
+      required: [title]
+      properties: { title: { type: string }, body: { type: string }, linkLabel: { type: string }, linkHref: { type: string, description: "starts with #/ or http(s)://" } }
     ExamSchedule:
       type: object
       required: [examName, shifts, reportingMinutesBefore, gateClosesMinutesBefore, instructions]
@@ -45,7 +53,7 @@ paths:
     post:
       tags: [registration]
       summary: "Create an exam cycle (each scenario run uses its own)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       requestBody: { required: false, content: { application/json: { schema: { type: object } } } }
       responses:
@@ -58,7 +66,7 @@ paths:
     get:
       tags: [registration]
       summary: "Read a cycle, including its clock offset"
-      description: "Who: operator, finance, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -72,7 +80,7 @@ paths:
     post:
       tags: [registration]
       summary: "Move the cycle's clock (offsetMs or advanceMs); announces cycle.clock_set"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -87,7 +95,7 @@ paths:
     post:
       tags: [registration]
       summary: "Apply (name, date of birth, phone, 3 district preferences, needs, fee waiver)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -102,7 +110,7 @@ paths:
     get:
       tags: [registration]
       summary: "An applicant and their payment orders"
-      description: "Who: operator, finance, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: applicantId, in: path, required: true, schema: { type: string } }
@@ -116,7 +124,7 @@ paths:
     post:
       tags: [registration]
       summary: "Upload a new photo version (raw JPEG or PNG body)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: applicantId, in: path, required: true, schema: { type: string } }
@@ -131,7 +139,7 @@ paths:
     post:
       tags: [registration]
       summary: "Press Pay: returns the single open order (purpose exam_fee or objection + referenceId)"
-      description: "Who: operator, finance"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: applicantId, in: path, required: true, schema: { type: string } }
@@ -159,7 +167,7 @@ paths:
     get:
       tags: [registration]
       summary: "Invariant 1 checks on live data"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -171,7 +179,7 @@ paths:
     post:
       tags: [allocation]
       summary: "Generate centres and their physical seats from a seed"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -186,7 +194,7 @@ paths:
     post:
       tags: [allocation]
       summary: "Generate candidates from a seed (scale tests)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -201,7 +209,7 @@ paths:
     post:
       tags: [allocation]
       summary: "Queue an allocation run (base + amendments)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -215,7 +223,7 @@ paths:
     get:
       tags: [allocation]
       summary: "Runs with input and output fingerprints"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -229,7 +237,7 @@ paths:
     get:
       tags: [allocation]
       summary: "One run: status, hashes, statistics"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: runId, in: path, required: true, schema: { type: string } }
@@ -243,7 +251,7 @@ paths:
     post:
       tags: [allocation]
       summary: "Cancel a centre: amendment N, displaced candidates moved, cards reissued"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -259,7 +267,7 @@ paths:
     get:
       tags: [allocation]
       summary: "A candidate's seat in the active allocation"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string } }
@@ -273,7 +281,7 @@ paths:
     post:
       tags: [allocation]
       summary: "Issue and queue admit cards for every seated candidate"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -288,7 +296,7 @@ paths:
     get:
       tags: [allocation]
       summary: "Cards queued, generated, superseded"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -302,7 +310,7 @@ paths:
     get:
       tags: [allocation]
       summary: "Card status, queue position, verify link, version history"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string } }
@@ -316,7 +324,7 @@ paths:
     get:
       tags: [allocation]
       summary: "Download the current card (409 while still being generated)"
-      description: "Who: operator, helpdesk"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string } }
@@ -343,7 +351,7 @@ paths:
     put:
       tags: [registration]
       summary: "Publish or change the exam schedule (announced as cycle.scheduled)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -443,11 +451,72 @@ paths:
     post:
       tags: [allocation]
       summary: "Re-issue every current card in the bulk queue (schedule or layout changed); old versions show INVALID"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+  /api/registration/settings:
+    get:
+      tags: [registration]
+      summary: "Site settings: platform and board names, tagline, helpdesk"
+      description: "Who: admin"
+      security: [{ roleLogin: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+    put:
+      tags: [registration]
+      summary: "Change site settings (announced as site.settings_changed)"
+      description: "Who: admin"
+      security: [{ roleLogin: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SiteSettings" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+  /api/registration/cycles/{cycleId}/announcements:
+    get:
+      tags: [registration]
+      summary: "An exam's announcements, removed ones included"
+      description: "Who: admin"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+    post:
+      tags: [registration]
+      summary: "Publish an announcement (shown in Latest updates)"
+      description: "Who: admin"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: cycleId, in: path, required: true, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Announcement" } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object } } } }
+        "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "401": { description: Missing or wrong role login (or bad signature) }
+        "404": { description: Not found }
+  /api/registration/announcements/{id}:
+    delete:
+      tags: [registration]
+      summary: "Remove an announcement from the public site (kept in the record)"
+      description: "Who: admin"
+      security: [{ roleLogin: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
         "400": { description: Invalid request, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
@@ -468,7 +537,7 @@ paths:
     get:
       tags: [allocation]
       summary: "Invariants 2, 3, 8 on live data"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -480,7 +549,7 @@ paths:
     put:
       tags: [evaluation]
       summary: "Announce a batch manifest (sheetRef, sha256, size); answers with what is missing"
-      description: "Who: operator, hub"
+      description: "Who: admin, hub"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: hubId, in: path, required: true, schema: { type: string } }
@@ -495,7 +564,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Batch progress"
-      description: "Who: operator, hub"
+      description: "Who: admin, hub"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: hubId, in: path, required: true, schema: { type: string } }
@@ -510,7 +579,7 @@ paths:
     put:
       tags: [evaluation]
       summary: "Upload one sheet (raw bytes; must match the manifest hash, else 422)"
-      description: "Who: operator, hub"
+      description: "Who: admin, hub"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: hubId, in: path, required: true, schema: { type: string } }
@@ -527,7 +596,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Close a batch (409 with the missing list if incomplete)"
-      description: "Who: operator, hub"
+      description: "Who: admin, hub"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: hubId, in: path, required: true, schema: { type: string } }
@@ -543,7 +612,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Publish an answer key version for all three shifts (provisional or revised); re-scoring follows"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -558,7 +627,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Queue scoring of any unscored sheet for a key version"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -574,7 +643,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Sheets by state, scores per key version, review queue size"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -588,7 +657,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Key revisions (rescoring, blocked with reason, normalised) and normalisation versions"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -602,7 +671,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Quarantined and conflicting sheets"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -616,7 +685,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Marks per key version, with the sheet hash"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string } }
@@ -630,7 +699,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Why marks changed between key versions, question by question"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: candidateId, in: path, required: true, schema: { type: string } }
@@ -644,7 +713,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "File objections (Rs 100 each); registration then collects payment"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -659,7 +728,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "An objection batch and its items"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: batchId, in: path, required: true, schema: { type: string } }
@@ -673,7 +742,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Uphold or reject (once); upheld -> refund"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: itemId, in: path, required: true, schema: { type: string } }
@@ -688,7 +757,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Objections per question"
-      description: "Who: operator, expert, reviewer, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -702,7 +771,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Attendance records, late and in any order (latest recorded at the centre wins)"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -717,7 +786,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "A centre has sent all attendance for a shift"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -734,7 +803,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Take the next unreadable sheet (204 when none)"
-      description: "Who: operator, reviewer"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -749,7 +818,7 @@ paths:
     post:
       tags: [evaluation]
       summary: "Submit the answers read by a person"
-      description: "Who: operator, reviewer"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: sheetId, in: path, required: true, schema: { type: string } }
@@ -764,7 +833,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "The publication gate's blockers"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -778,7 +847,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Normalised marks, paged"
-      description: "Who: operator, expert"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -793,7 +862,7 @@ paths:
     get:
       tags: [evaluation]
       summary: "Invariants 4 and 5 on live data"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -805,7 +874,7 @@ paths:
     put:
       tags: [results]
       summary: "Departments, posts, webhook URLs (snapshotted into each revision)"
-      description: "Who: operator, expert"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -819,7 +888,7 @@ paths:
     get:
       tags: [results]
       summary: "Departments"
-      description: "Who: operator, expert, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -833,7 +902,7 @@ paths:
     post:
       tags: [results]
       summary: "Schedule revision N for a future minute (refused unless the gate is clear)"
-      description: "Who: operator, expert"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -848,7 +917,7 @@ paths:
     get:
       tags: [results]
       summary: "Revisions: status, minute, hash, rows, changed, reason"
-      description: "Who: operator, expert, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -862,7 +931,7 @@ paths:
     get:
       tags: [results]
       summary: "Who changed in revision N, before and after"
-      description: "Who: operator, expert, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -877,7 +946,7 @@ paths:
     get:
       tags: [results]
       summary: "A department's selections in the live revision, or in ?revision=N"
-      description: "Who: operator, expert, helpdesk"
+      description: "Who: admin, expert"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -893,7 +962,7 @@ paths:
     post:
       tags: [results]
       summary: "Rebuild a revision from history; accepted only if the fingerprint matches"
-      description: "Who: operator, expert"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -909,7 +978,7 @@ paths:
     delete:
       tags: [results]
       summary: "Delete a revision's rows (scenario 18)"
-      description: "Who: operator, expert"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -924,7 +993,7 @@ paths:
     get:
       tags: [results]
       summary: "Invariants 6 and 7 on live data"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -964,7 +1033,7 @@ paths:
     post:
       tags: [notification]
       summary: "Send news to a cycle's candidates (channel plan by vendor capacity)"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -979,7 +1048,7 @@ paths:
     get:
       tags: [notification]
       summary: "Delivered, in progress, unreached, fallbacks"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -993,7 +1062,7 @@ paths:
     get:
       tags: [notification]
       summary: "Department catch-up feed: every message after a sequence number"
-      description: "Who: operator, department"
+      description: "Who: admin, department"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: code, in: path, required: true, schema: { type: string } }
@@ -1007,7 +1076,7 @@ paths:
     get:
       tags: [notification]
       summary: "Webhook delivery state per department"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       parameters:
         - { name: cycleId, in: path, required: true, schema: { type: string } }
@@ -1032,7 +1101,7 @@ paths:
     get:
       tags: [notification]
       summary: "Invariant 9 on live data"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -1044,7 +1113,7 @@ paths:
     get:
       tags: [ops]
       summary: "All ten invariants from every service"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }
@@ -1056,7 +1125,7 @@ paths:
     get:
       tags: [ops]
       summary: "Queue depths and dead letters"
-      description: "Who: operator"
+      description: "Who: admin"
       security: [{ roleLogin: [] }]
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: object } } } }

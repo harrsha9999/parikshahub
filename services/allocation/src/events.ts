@@ -25,7 +25,7 @@ const photoUpdatedV1 = z.object({
   photoKey: z.string(),
 });
 
-export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated", "cycle.scheduled"] as const;
+export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated", "cycle.scheduled", "site.settings_changed"] as const;
 
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
@@ -62,6 +62,17 @@ export async function handleRegistrationEvent(message: Envelope, tx: PoolClient)
           d.fullName ?? null,
           d.dateOfBirth,
         ],
+      );
+      return;
+    }
+    case "site.settings_changed": {
+      const d = z.object({ boardName: z.string(), platformName: z.string(), changedAt: z.number() }).parse(message.data);
+      await tx.query(
+        `insert into site_settings (key, board_name, platform_name, changed_at) values ('site', $1, $2, $3)
+         on conflict (key) do update set board_name = excluded.board_name, platform_name = excluded.platform_name,
+                                         changed_at = excluded.changed_at
+         where excluded.changed_at > site_settings.changed_at`,
+        [d.boardName, d.platformName, d.changedAt],
       );
       return;
     }

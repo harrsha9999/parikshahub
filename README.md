@@ -93,17 +93,16 @@ docker compose logs | grep <traceId>
 
 ## Demo logins
 
-Staff pages and APIs ask for a login (HTTP basic auth). These are demo credentials for generated data.
+Four staff roles, one per group of people in the brief. Staff sign in on the **Admin** and **Operations console**
+pages (or send HTTP basic auth to the APIs). Demo credentials for generated data; they are listed here for
+reviewers and never shown on the website.
 
-| Role | Password | Can use |
-|---|---|---|
-| `operator` | `ph-operator-demo` | everything, including the operations console and simulators' fault switches |
-| `finance` | `ph-finance-demo` | registration: payments, ledger, refunds |
-| `expert` | `ph-expert-demo` | answer keys, objections, normalisation, publication |
-| `hub` | `ph-hub-demo` | sheet uploads |
-| `reviewer` | `ph-reviewer-demo` | the human review queue |
-| `helpdesk` | `ph-helpdesk-demo` | read-only: admit card status, why marks changed, revisions |
-| `department` | `ph-department-demo` | the Public Works (PWD) selections feed only |
+| Role | Password | Who | Can use |
+|---|---|---|---|
+| `admin` | `ph-admin-demo` | the board's own staff (controller, finance, helpdesk) | everything: Admin page (site names, exams, schedules, announcements), operations console, allocation, admit cards, payments and refunds, publication, simulators' fault switches |
+| `expert` | `ph-expert-demo` | subject experts | answer keys, objections, normalisation, reading unreadable sheets; can read results but not publish them |
+| `hub` | `ph-hub-demo` | a scanning agency hub | sheet uploads only |
+| `department` | `ph-department-demo` | a recruiting department (demo: Public Works, PWD) | its own selections feed only |
 
 Candidates do not log in: results and their own admit card take the candidate id and date of birth; anyone can check
 an admit card by its QR code. The public site (home notices, answer keys, results, admit cards) reads only public

@@ -10,7 +10,12 @@ export interface Schedule {
   instructions: string[];
   helpdesk?: string;
 }
-export interface Exam { id: string; name: string; feePaise: number; openedAt: string; schedule: Schedule }
+export interface Announcement { id: string; title: string; body: string; linkLabel: string | null; linkHref: string | null; publishedAt: string }
+export interface Exam { id: string; name: string; feePaise: number; openedAt: string; schedule: Schedule; announcements: Announcement[] }
+interface Site { platform: string; board: string; tagline: string; helpdesk: string; exams: Exam[] }
+
+/** Tell every page that published data changed (the admin saved something), so they load it again. */
+export const dataChanged = () => window.dispatchEvent(new Event("ph-data-changed"));
 export interface KeySet { version: number; kind: "provisional" | "revised"; reason: string; publishedAt: string; current: boolean }
 export interface Revision { revision: number; publishAt: string; reason: string; rows: number; changed: number }
 export interface CardStatus { released: boolean; releasedAt: string | null; ready: number; current: number }
@@ -24,17 +29,23 @@ export async function getJson<T>(url: string): Promise<T | null> {
   }
 }
 
-/** The board name and the exams with a published schedule. */
+/** The site settings and the exams with a published schedule (reloaded when the admin changes them). */
 export function useExams() {
-  const [state, setState] = useState<{ platform: string; board: string; exams: Exam[] } | null>(null);
+  const [state, setState] = useState<Site | null>(null);
   const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
-    void getJson<{ platform: string; board: string; exams: Exam[] }>("/public/exams").then((d) => (d ? setState(d) : setFailed(true)));
+    const again = () => setTick((n) => n + 1);
+    window.addEventListener("ph-data-changed", again);
+    return () => window.removeEventListener("ph-data-changed", again);
   }, []);
+  useEffect(() => {
+    void getJson<Site>("/public/exams").then((d) => (d ? (setState(d), setFailed(false)) : setFailed(true)));
+  }, [tick]);
   useEffect(() => {
     if (state) document.title = `${state.platform} · ${state.board}`;
   }, [state]);
-  return { platform: state?.platform ?? "ParikshaHub", board: state?.board ?? "", exams: state?.exams ?? null, failed };
+  return { platform: state?.platform ?? "", board: state?.board ?? "", tagline: state?.tagline ?? "", helpdesk: state?.helpdesk ?? "", exams: state?.exams ?? null, failed };
 }
 
 /** Everything published about one exam: answer keys, admit card release, result revisions. */

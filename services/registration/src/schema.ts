@@ -162,3 +162,22 @@ export const objectionRefunds = pgTable("objection_refunds", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
   doneAt: timestamp("done_at", { withTimezone: true }),
 });
+
+/** Site-wide settings, one row per key ("site"): edited by the admin, announced as site.settings_changed. */
+export const siteSettings = pgTable("site_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+});
+
+/** Notices the admin posts for an exam (Latest updates). Removing one keeps the row: it is history. */
+export const announcements = pgTable("announcements", {
+  id: uuid("id").primaryKey(),
+  cycleId: text("cycle_id").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  linkLabel: text("link_label"),
+  linkHref: text("link_href"),
+  publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
+});

@@ -7,7 +7,7 @@
 import { DEMO_SCHEDULE } from "./demo-schedule.mjs";
 
 const [base = "http://localhost:8080", cycle = "demo-2027"] = process.argv.slice(2);
-const auth = "Basic " + Buffer.from(`operator:${process.env.OPERATOR_PASSWORD ?? "ph-operator-demo"}`).toString("base64");
+const auth = "Basic " + Buffer.from(`admin:${process.env.ADMIN_PASSWORD ?? "ph-admin-demo"}`).toString("base64");
 async function call(method, path, body) {
   const res = await fetch(base + path, { method, headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify(body) });
   const text = await res.text();
