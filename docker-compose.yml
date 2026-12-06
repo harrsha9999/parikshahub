@@ -198,7 +198,7 @@ services:
       DATABASE_URL: postgres://allocation:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/allocation
       AMQP_URL: *amqp-url
       CARD_SIGNING_SEED: ${CARD_SIGNING_SEED:-6c6f63616c2d6f6e6c792d636172642d7369676e696e672d736565642d303031}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:3002}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
     ports:
       - "127.0.0.1:3002:3000"
     healthcheck: *node-health

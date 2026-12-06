@@ -7,8 +7,13 @@ export function VerifyCard() {
   const [result, setResult] = useState<any>(null);
 
   async function check(t: string) {
-    const res = await fetch(`/verify/${encodeURIComponent(t.trim())}`);
-    setResult(await res.json());
+    // Accept the whole link from the QR code (https://.../verify/<code>) as well as the code alone.
+    let code = t.trim();
+    const at = code.indexOf("/verify/");
+    if (at >= 0) code = code.slice(at + "/verify/".length);
+    code = code.split(/[?#\s]/)[0] ?? "";
+    const res = await fetch(`/verify/${encodeURIComponent(code)}`, { headers: { accept: "application/json" } });
+    setResult(await res.json().catch(() => ({ valid: false, reason: "the check did not answer; try again" })));
   }
   useEffect(() => {
     if (token) void check(token);
@@ -26,7 +31,7 @@ export function VerifyCard() {
       </div>
       <div className="card">
         <form className="inline" onSubmit={(e) => { e.preventDefault(); void check(token); }}>
-          <label className="field">Token from the QR code<input required value={token} onChange={(e) => setToken(e.target.value)} style={{ minWidth: 420 }} /></label>
+          <label className="field">The link or code from the QR code<input placeholder="https://.../verify/... or just the code" required value={token} onChange={(e) => setToken(e.target.value)} style={{ minWidth: 420 }} /></label>
           <button type="submit">Verify</button>
         </form>
       </div>
@@ -35,9 +40,17 @@ export function VerifyCard() {
           <div className="verdict" style={{ color: result.valid ? "var(--ok)" : "var(--bad)" }}>{result.valid ? "VALID" : "INVALID"}</div>
           <p>{result.reason}</p>
           {result.centre && (
-            <p className="note">
-              Version {result.version} · {result.centre} · shift {result.shift} · candidate {result.candidate?.initials} (application ending {result.candidate?.applicationNoEnding})
-            </p>
+            <table className="facts">
+              <tbody>
+                {result.exam?.name && <tr><th>Exam</th><td>{result.exam.name}</td></tr>}
+                {result.exam?.date && <tr><th>Exam date</th><td>{new Date(`${result.exam.date}T00:00:00Z`).toLocaleDateString("en-IN", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" })}</td></tr>}
+                <tr><th>Shift</th><td>{result.shift}{result.exam?.starts ? `, ${result.exam.starts} to ${result.exam.ends}` : ""}</td></tr>
+                {result.exam?.reportBy && <tr><th>Report by</th><td>{result.exam.reportBy} (gate closes {result.exam.gateCloses})</td></tr>}
+                <tr><th>Exam centre</th><td>{result.centre}</td></tr>
+                <tr><th>Candidate</th><td>{result.candidate?.initials} (application number ends {result.candidate?.applicationNoEnding})</td></tr>
+                <tr><th>Card version</th><td>{result.version}{result.issuedAt ? `, issued ${result.issuedAt}` : ""}</td></tr>
+              </tbody>
+            </table>
           )}
         </div>
       )}
