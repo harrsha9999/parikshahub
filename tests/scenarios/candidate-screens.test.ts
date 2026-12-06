@@ -133,6 +133,27 @@ describe("candidate screens through the public gateway", () => {
     expect(fee.map((c) => c.ok)).toEqual(fee.map(() => true));
   }, 180_000);
 
+  it("a fee waiver is only a claim until staff decide it: approved settles at Rs 0, rejected must pay", async () => {
+    const apply = (name: string) => call("POST", `/public/exams/${cycleId}/apply`, {
+      fullName: name, dateOfBirth: "1999-02-02", phone: "9811122233", districtPrefs: ["D01", "D02", "D03"], feeWaiver: true,
+    });
+    const yes = (await apply("Waiver Approved")).body.applicantId as string;
+    const no = (await apply("Waiver Rejected")).body.applicantId as string;
+    const view = (id: string) => call("GET", `/public/applicants/${id}?dob=1999-02-02`).then((r) => r.body);
+    expect(await view(yes)).toMatchObject({ feeStatus: "pending", waiverStatus: "claimed" });
+    const open = (await api("GET", `${REG}/cycles/${cycleId}/waiver-claims`)).body;
+    expect(open.claims.map((c: any) => c.applicantId)).toEqual(expect.arrayContaining([yes, no]));
+    const decide = (decision: string, id: string) =>
+      api("POST", `${REG}/cycles/${cycleId}/waiver-claims/decide`, { decision, decidedBy: "finance", note: "certificate checked", applicantIds: [id] });
+    expect((await decide("approved", yes)).body.decided).toBe(1);
+    expect((await decide("rejected", no)).body.decided).toBe(1);
+    expect((await decide("approved", yes)).body.decided).toBe(0); // deciding again changes nothing
+    expect(await view(yes)).toMatchObject({ feeStatus: "waived", waiverStatus: "approved" });
+    expect(await view(no)).toMatchObject({ feeStatus: "pending", waiverStatus: "rejected" });
+    // Staff APIs need a login; candidates cannot approve their own claim.
+    expect((await call("POST", `/api/registration/cycles/${cycleId}/waiver-claims/decide`, { decision: "approved", decidedBy: "me", all: true })).status).toBe(401);
+  });
+
   it("an expert reads an unreadable sheet from its scan and submits the reading", async () => {
     const candidateId = randomUUID();
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-07", batchId: `${cycleId}-R`, candidates: [{ candidateId, shift: 2 }], illegible: 1 });

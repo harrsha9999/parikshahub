@@ -63,6 +63,12 @@
 		rewrite * /payments/gateway-callback
 		reverse_proxy registration:3000
 	}
+	# A missing or wrong staff login gets a plain 401 without "WWW-Authenticate: Basic", so the browser never shows
+	# its own password box: the site's Staff sign-in asks instead. API clients still send basic auth as before.
+	handle_errors 401 {
+		header -WWW-Authenticate
+		respond "staff sign-in required" 401
+	}
 	handle /health {
 		respond "ok" 200
 	}

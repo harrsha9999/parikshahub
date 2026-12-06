@@ -2,7 +2,7 @@ import { random, randomUUID } from "../support/seed.js";
 import amqp from "amqplib";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
+import { api, serviceDbUrl, URLS, waitFor, approveWaivers } from "../support/http.js";
 
 /**
  * Scenario 9: "12,000 objections are filed and paid for. Upheld ones are refunded exactly once."
@@ -55,6 +55,7 @@ describe(`scenario 9: ${(CANDIDATES * PER_CANDIDATE).toLocaleString("en-IN")} ob
       });
       return r.body.applicantId as string;
     });
+    await approveWaivers(cycleId);
 
     // 1. Each files 4 objections (shift 1, questions 1-4).
     const batches = await inParallel(candidates, 50, async (candidateId) => {

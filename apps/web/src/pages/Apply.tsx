@@ -122,6 +122,8 @@ function MyApplication({ who, onSignOut }: { who: Who; onSignOut: () => void }) 
       <input type="file" accept="image/jpeg,image/png" onChange={(e) => void upload(e.target.files?.[0])} aria-label="Photo file" />
       {photoMsg && <p className="note">{photoMsg}</p>}
       <h2>Exam fee</h2>
+      {a.waiverStatus === "claimed" && a.feeStatus === "pending" && <p className="note">You claimed a fee waiver. The board is checking your eligibility; if it is not approved, pay the fee here.</p>}
+      {a.waiverStatus === "rejected" && a.feeStatus === "pending" && <p className="error">Your fee-waiver claim was not approved{a.waiverNote ? `: ${a.waiverNote}` : ""}. Please pay the fee.</p>}
       {a.feeStatus === "pending" ? (
         <Checkout who={who} purpose="exam_fee" onPaid={load} settled={false} />
       ) : (

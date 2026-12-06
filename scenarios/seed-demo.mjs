@@ -69,6 +69,9 @@ for (let i = 0; i < REGISTERED; i += 20) {
   people.push(...batch);
 }
 log(`${people.length} applicants registered`);
+// Fee waivers are claims until staff verify them: the board approves this list.
+const waivers = await call("POST", `${URL.registration}/cycles/${CYCLE}/waiver-claims/decide`, { decision: "approved", decidedBy: "demo seed", all: true });
+log(`${waivers.body.decided} fee waivers approved`);
 
 // Every registered candidate gets a photo (a plain coloured square: no real faces in demo data), so their admit
 // cards are built with it.
@@ -123,6 +126,11 @@ log("exam scored and normalised");
 
 const hook = (code) => `http://simulators:4000/department/${code}/webhook`;
 await call("PUT", `${URL.results}/cycles/${CYCLE}/departments`, { departments: demoDepartments(hook) });
+// Every centre and shift with seated candidates must close its attendance before results can be published.
+// The demo does not simulate attendance registers, so each closes with the records it sent (none).
+const expected = (await call("GET", `${URL.allocation}/internal/cycles/${CYCLE}/expected-attendance`)).body;
+for (const e of expected) await call("POST", `${URL.evaluation}/cycles/${CYCLE}/centres/${e.centreId}/shifts/${e.shift}/close`, { expectedRecords: 0 });
+log(`${expected.length} centre-shifts closed their attendance`);
 let pub;
 await until("results scheduled", async () => {
   pub = await call("POST", `${URL.results}/cycles/${CYCLE}/publications`, { publishAt: new Date(Date.now() + 15_000).toISOString(), reason: "first publication" });

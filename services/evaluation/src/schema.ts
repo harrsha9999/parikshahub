@@ -140,6 +140,8 @@ export const keySets = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     /** The key version sheets are scored against now. Exactly one per cycle once any key exists. */
     current: boolean("current").notNull().default(false),
+    /** Provisional key: objections are refused from this moment (exam clock). */
+    objectionsCloseAt: timestamp("objections_close_at", { withTimezone: true }),
   },
   (t) => [
     primaryKey({ columns: [t.cycleId, t.version] }),

@@ -87,3 +87,11 @@ export async function solidPng(width: number, height: number, rgb: [number, numb
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
+
+/** Staff approve every open fee-waiver claim of an exam (waivers are claims until verified). */
+export async function approveWaivers(cycleId: string) {
+  const reg = process.env.REGISTRATION_URL ?? "http://127.0.0.1:3001";
+  const r = await api("POST", `${reg}/cycles/${cycleId}/waiver-claims/decide`, { decision: "approved", decidedBy: "scenario test", all: true });
+  if (r.status !== 200) throw new Error(`approving waivers answered ${r.status}`);
+  return r.body.decided as number;
+}

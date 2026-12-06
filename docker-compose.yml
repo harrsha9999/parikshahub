@@ -261,6 +261,7 @@ services:
     <<: *node
     command: ["node", "services/evaluation/dist/main.js"]
     environment: &evaluation-env
+      ALLOCATION_URL: http://allocation:3000
       <<: *s3-env
       PORT: "3000"
       SERVICE_NAME: evaluation

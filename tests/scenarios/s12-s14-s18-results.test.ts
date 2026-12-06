@@ -2,7 +2,7 @@ import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { containerName, isRunning, startContainer, stopContainer } from "../support/docker.js";
-import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
+import { api, serviceDbUrl, URLS, waitFor, approveWaivers } from "../support/http.js";
 
 /**
  * Scenario 12: results go live at the announced minute, for everyone at once; lookups keep working at peak with the
@@ -47,6 +47,7 @@ beforeAll(async () => {
     });
     return { id: r.body.applicantId as string, dob, shift: (i % 3) + 1 };
   });
+  await approveWaivers(cycleId);
   // Results learns each date of birth from registration's events.
   await waitFor(
     () => resultsDb.query(`select count(*)::int as n from candidate_facts where cycle_id = $1`, [cycleId]).then((r) => r.rows[0].n),

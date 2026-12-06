@@ -2,7 +2,7 @@ import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { containerName, killContainer, startContainer } from "../support/docker.js";
-import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
+import { api, serviceDbUrl, URLS, waitFor, approveWaivers } from "../support/http.js";
 
 /**
  * Scenario 13: SMS through a vendor limited to 100/s that silently drops about 2%; those not reached are found and
@@ -23,15 +23,21 @@ async function inParallel<T, R>(items: T[], width: number, fn: (item: T) => Prom
   return out;
 }
 
-async function registerMany(cycleId: string, count: number, phoneBase: number) {
+async function registerManyRaw(cycleId: string, count: number, phoneBase: number) {
   await api("POST", `${R}/cycles`, { id: cycleId, name: cycleId });
-  return inParallel(Array.from({ length: count }, (_, i) => i), 50, async (i) => {
+  return await inParallel(Array.from({ length: count }, (_, i) => i), 50, async (i) => {
     const r = await api("POST", `${R}/cycles/${cycleId}/applicants`, {
       fullName: `Notify Candidate ${i}`, dateOfBirth: "1999-05-05", phone: `${phoneBase + i}`,
       districtPrefs: ["D01", "D02", "D03"], feeWaiver: true,
     });
     return { id: r.body.applicantId as string, shift: (i % 3) + 1 };
   });
+}
+
+async function registerMany(cycleId: string, count: number, phoneBase: number) {
+  const people = await registerManyRaw(cycleId, count, phoneBase);
+  await approveWaivers(cycleId);
+  return people;
 }
 
 beforeAll(() => {

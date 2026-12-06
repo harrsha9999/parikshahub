@@ -20,6 +20,7 @@ import {
   submitReview,
 } from "./operations.js";
 import { decodeSheet } from "@ph/contracts";
+import { config } from "./config.js";
 import { queueScoreAll } from "./scoring.js";
 import { announceBatch, completeBatch, HttpError, receiveSheet } from "./sheets.js";
 
@@ -105,7 +106,8 @@ export function createApp(pool: Pool, storage: Storage) {
   // ---- public: answer keys (published to candidates so they can check their answers and object) ----
   app.get("/public/answer-keys/:cycleId", async (req, res) => {
     const { rows } = await pool.query(
-      `select version, kind, reason, created_at as "publishedAt", current from key_sets where cycle_id = $1 order by version`,
+      `select version, kind, reason, created_at as "publishedAt", current, objections_close_at as "objectionsCloseAt"
+         from key_sets where cycle_id = $1 order by version`,
       [req.params.cycleId],
     );
     res.json(rows);
@@ -331,6 +333,19 @@ export function createApp(pool: Pool, storage: Storage) {
       blockers.push(a.expected === null
         ? `centre ${a.centre_id} shift ${a.shift} has not closed its attendance`
         : `centre ${a.centre_id} shift ${a.shift} sent ${a.received} of ${a.expected} attendance records`);
+    }
+    // Every centre and shift where candidates were seated must close its attendance, even one that sent nothing.
+    const expected = await fetch(`${config.allocationUrl}/internal/cycles/${encodeURIComponent(cycleId)}/expected-attendance`, { signal: AbortSignal.timeout(15_000) })
+      .then((r) => (r.ok ? (r.json() as Promise<Array<{ centreId: string; shift: number }>>) : null))
+      .catch(() => null);
+    if (!expected) blockers.push("allocation did not answer: cannot confirm that every centre has reported attendance");
+    else if (expected.length) {
+      const closed = await pool.query<{ centre_id: string; shift: number }>(`select centre_id, shift from centre_reports where cycle_id = $1`, [cycleId]);
+      const done = new Set(closed.rows.map((r) => `${r.centre_id}|${r.shift}`));
+      const silent = expected.filter((e) => !done.has(`${e.centreId}|${e.shift}`));
+      if (silent.length) {
+        blockers.push(`${silent.length} centre-shift(s) with seated candidates have not reported attendance (${silent.slice(0, 5).map((e) => `${e.centreId} shift ${e.shift}`).join(", ")}${silent.length > 5 ? ", ..." : ""})`);
+      }
     }
     const normVersion = rev?.rows[0]?.norm_version ?? null;
     res.json({ cycleId, ready: blockers.length === 0, keyVersion: key.rows[0]?.version ?? null, keyKind: key.rows[0]?.kind ?? null, normVersion, blockers });

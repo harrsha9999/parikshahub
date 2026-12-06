@@ -203,8 +203,6 @@ corrupt and a SIGKILLed worker.
   at 9 lakh it would be precomputed per batch).
 - **Late joiners.** A consumer queue created after an event was published misses it; read models rebuild through
   service APIs, but there is no generic outbox replay to a new consumer yet.
-- **Centres that never report attendance** are not detected by the gate: it knows only centres that sent records or
-  closed a shift. It needs the list of expected centres from allocation.
 - **Physical events keep real time.** A sheet's arrival at a hub and webhook signature timestamps use the wall clock
   (a receiver checks signatures against its own clock); every deadline and business timestamp follows the exam's.
 - **Replaying a run exactly** needs a fresh database as well as SEED and RUN_ID, because data from earlier runs stays.
@@ -216,7 +214,13 @@ corrupt and a SIGKILLed worker.
 - **OpenAPI response bodies** are mostly generic objects; request bodies are generated from the validating schemas.
 - **Result day capacity.** One 2-vCPU machine sustains about 250 lookups/s, below the brief's average of ~560/s.
 - **Simulator state** (gateway orders, vendor stats) is in memory; restarting the simulators forgets it.
-- Reservation categories, waiver verification, and the objection window deadline are not modelled.
+- **Reservation categories** are not modelled: the brief never mentions them, and merit is by normalised marks only.
+- **Fee waivers** (the brief says only "a full waiver for eligible applicants") are claims until staff approve them on
+  the Admin page; the board's eligibility rules are not encoded, so staff decide from what they see.
+- **Objection deadline** (not stated in the brief): the provisional key closes objections 7 days after publication
+  unless the publisher sets another time; it follows the exam's clock.
+- **Expected centres** (not stated): a centre with seated candidates that never reports attendance blocks
+  publication, using allocation's seat list.
 - **Roles are coarse on purpose:** four logins (admin, expert, hub, department) instead of one per job. Finance and
   helpdesk staff use the admin login; a production system would use the board's identity provider and per-person
   accounts with finer permissions.

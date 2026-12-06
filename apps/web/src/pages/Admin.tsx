@@ -204,6 +204,8 @@ export function Admin({ exam }: PageProps) {
         </div>
       )}
 
+      {schedule && <WaiverClaims cycleId={examId} />}
+
       {schedule && (
         <div className="card">
           <h2>Announcements for {examId}</h2>
@@ -261,5 +263,49 @@ export function Admin({ exam }: PageProps) {
         </div>
       )}
     </>
+  );
+}
+
+/** Fee-waiver claims waiting for a decision: staff check eligibility, then approve (fee settled) or reject (must pay). */
+function WaiverClaims({ cycleId }: { cycleId: string }) {
+  const [data, setData] = useState<{ open: number; claims: Array<{ applicantId: string; applicationNo: string; fullName: string; dateOfBirth: string; appliedAt: string }> } | null>(null);
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => {
+    const res = await staffFetch(`/api/registration/cycles/${encodeURIComponent(cycleId)}/waiver-claims`);
+    if (res.ok) setData(await res.json());
+  }, [cycleId]);
+  useEffect(() => void load(), [load]);
+  async function decide(decision: "approved" | "rejected", applicantIds: string[]) {
+    const res = await staffFetch(`/api/registration/cycles/${encodeURIComponent(cycleId)}/waiver-claims/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision, decidedBy: staffUser() ?? "staff", applicantIds }),
+    });
+    const body = await res.json().catch(() => ({}));
+    setMsg(res.ok ? `${body.decided} claim(s) ${decision}.` : `Not saved (HTTP ${res.status}).`);
+    await load();
+  }
+  if (!data) return null;
+  return (
+    <div className="card">
+      <h2>Fee-waiver claims for {cycleId} <span className={`badge ${data.open ? "warn" : "ok"}`}>{data.open} open</span></h2>
+      <p className="note">An applicant who claims a waiver owes the fee until eligibility is checked here. Approved: fee settled at Rs 0. Rejected: the applicant pays as usual.</p>
+      {data.claims.length > 0 && (
+        <table className="facts">
+          <thead><tr><th>Application</th><th>Name</th><th>Date of birth</th><th /></tr></thead>
+          <tbody>
+            {data.claims.map((c) => (
+              <tr key={c.applicantId}>
+                <td>{c.applicationNo}</td><td>{c.fullName}</td><td>{c.dateOfBirth}</td>
+                <td>
+                  <button onClick={() => void decide("approved", [c.applicantId])}>Approve</button>{" "}
+                  <button className="secondary" onClick={() => void decide("rejected", [c.applicantId])}>Reject</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {msg && <p className="note">{msg}</p>}
+    </div>
   );
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { inTransaction, log, newCause, publishEvent, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
 import { announcementSchema, examScheduleSchema, siteSettingsSchema, type SiteSettings } from "@ph/contracts";
-import { applicationSchema, registerApplicant } from "./applicants.js";
+import { applicationSchema, decideWaivers, registerApplicant, waiverDecisionSchema } from "./applicants.js";
 import { config } from "./config.js";
 import { Conflict, NotFound } from "./cycles.js";
 import { isValidGatewaySignature } from "./gateway-client.js";
@@ -210,7 +210,7 @@ export function createApp(pool: Pool, photos: Storage) {
     const a = await ownApplicant(req.params.id, req.query.dob);
     const { rows } = await pool.query(
       `select a.id as "applicantId", a.cycle_id as "cycleId", c.name as "examName", a.application_no as "applicationNo",
-              a.full_name as "fullName", a.fee_status as "feeStatus", c.fee_paise as "feePaise", a.photo_version as "photoVersion",
+              a.full_name as "fullName", a.fee_status as "feeStatus", a.waiver_status as "waiverStatus", a.waiver_note as "waiverNote", c.fee_paise as "feePaise", a.photo_version as "photoVersion",
               a.applied_at as "appliedAt"
          from applicants a join cycles c on c.id = a.cycle_id where a.id = $1`,
       [a.id],
@@ -271,6 +271,27 @@ export function createApp(pool: Pool, photos: Storage) {
       amountPaise: b.amount_paise,
       items: (b.items ?? []).map((i) => ({ shift: i.shift, questionNo: i.question_no, claimedAnswer: i.claimed_answer, status: i.status })),
     });
+  });
+
+  // ---- fee waivers: claimed at application, verified by staff ----
+  app.get("/cycles/:cycleId/waiver-claims", async (req, res) => {
+    const { rows } = await pool.query(
+      `select id as "applicantId", application_no as "applicationNo", full_name as "fullName", date_of_birth::text as "dateOfBirth",
+              applied_at as "appliedAt"
+         from applicants where cycle_id = $1 and waiver_status = 'claimed' and fee_status = 'pending'
+        order by applied_at limit 500`,
+      [req.params.cycleId],
+    );
+    const open = await pool.query<{ n: number }>(
+      `select count(*)::int as n from applicants where cycle_id = $1 and waiver_status = 'claimed' and fee_status = 'pending'`,
+      [req.params.cycleId],
+    );
+    res.json({ open: open.rows[0]!.n, claims: rows });
+  });
+
+  app.post("/cycles/:cycleId/waiver-claims/decide", async (req, res) => {
+    const input = waiverDecisionSchema.parse(req.body);
+    res.json(await decideWaivers(pool, req.params.cycleId as string, input, causeOf(req)));
   });
 
   // ---- applicants ----

@@ -11,8 +11,7 @@ import {
   solidPng,
   URLS,
   waitFor,
-  type ProgressRow,
-} from "../support/http.js";
+  type ProgressRow, approveWaivers } from "../support/http.js";
 
 /**
  * Scenarios 4, 5 and 6: admit cards. Runs against the live stack; scenario 4 kills a real worker container.
@@ -100,6 +99,7 @@ describe("scenario 5: a photo update regenerates only that card, ahead of the bu
       feeWaiver: true,
     });
     const id: string = applicant.applicantId;
+    await approveWaivers(cycleId);
     await waitFor(
       () => db.query(`select eligible, full_name from candidates where id = $1`, [id]).then((r) => r.rows[0]),
       (c) => c?.eligible === true && c?.full_name === "Kavya Menon",

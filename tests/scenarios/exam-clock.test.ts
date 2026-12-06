@@ -115,4 +115,20 @@ describe("each exam's clock drives its deadlines in every service", () => {
     expect(await offsetIn(allocation, cycleId)).toBe(offset);
     expect(await offsetIn(allocation, `untouched-${randomUUID().slice(0, 8)}`)).toBe(0);
   }, 180_000);
+
+  it("closes objections at the provisional key's deadline on the exam's clock", async () => {
+    const cycleId = `objwin-${randomUUID().slice(0, 8)}`;
+    await api("POST", `${REG}/cycles`, { id: cycleId, name: "Objection window", feePaise: 50_000 });
+    const shifts: Record<string, { key: string }> = {};
+    for (const s of [1, 2, 3]) shifts[String(s)] = { key: (await api("GET", `${SIM}/hub/answer-key?cycleId=${cycleId}&shift=${s}`)).body.key };
+    expect((await api("POST", `${E}/cycles/${cycleId}/key-sets`, { kind: "provisional", reason: "provisional key", shifts })).status).toBe(201);
+    const listed = (await api("GET", `${E}/public/answer-keys/${cycleId}`)).body[0];
+    expect(new Date(listed.objectionsCloseAt).getTime() - new Date(listed.publishedAt).getTime()).toBe(7 * 24 * HOUR);
+    const object = () => api("POST", `${E}/cycles/${cycleId}/objections`, { candidateId: randomUUID(), items: [{ shift: 1, questionNo: 5, claimedAnswer: "C" }] });
+    expect((await object()).status).toBe(201);
+    await advance(cycleId, 7 * 24 * HOUR + MINUTE, [evaluation]);
+    const late = await object();
+    expect(late.status).toBe(409);
+    expect(late.body.error).toContain("objections closed");
+  }, 120_000);
 });

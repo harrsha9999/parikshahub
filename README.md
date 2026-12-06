@@ -10,6 +10,7 @@ runs against the live system.
 |---|---|
 | Live | **https://20-219-78-87.sslip.io** (web app; staff APIs need a role login, below) |
 | Video (3 min) | VIDEO_LINK |
+| Manual test guide | [docs/testing-guide.md](docs/testing-guide.md) |
 | Documents | [solution](docs/solution.md) · [OpenAPI](docs/openapi.yaml) · [events and queues](docs/events.md) · [operations](docs/operations.md) · [requirements checklist](docs/checklist.md) |
 
 ## Run it (one command)

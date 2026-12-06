@@ -1,0 +1,1 @@
+ALTER TABLE "key_sets" ADD COLUMN "objections_close_at" timestamp with time zone;

@@ -36,6 +36,13 @@
       "when": 1796530161585,
       "tag": "0004_settings_announcements",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796551214068,
+      "tag": "0005_waiver_review",
+      "breakpoints": true
     }
   ]
 }

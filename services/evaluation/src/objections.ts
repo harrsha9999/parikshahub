@@ -31,8 +31,13 @@ export async function fileObjections(pool: Pool, cycleId: string, input: z.infer
   return inTransaction(pool, async (tx) => {
     const keyVersion = await currentKeyVersion(tx, cycleId);
     if (keyVersion === null) throw new HttpError(409, "no answer key has been published yet");
-    const kind = await tx.query<{ kind: string }>(`select kind from key_sets where cycle_id = $1 and version = $2`, [cycleId, keyVersion]);
+    const kind = await tx.query<{ kind: string; objections_close_at: Date | null }>(
+      `select kind, objections_close_at from key_sets where cycle_id = $1 and version = $2`,
+      [cycleId, keyVersion],
+    );
     if (kind.rows[0]!.kind !== "provisional") throw new HttpError(409, "objections are only taken against the provisional key");
+    const closes = kind.rows[0]!.objections_close_at;
+    if (closes && clock.now().getTime() >= closes.getTime()) throw new HttpError(409, `objections closed at ${closes.toISOString()}`);
     const keys = new Set(input.items.map((i) => `${i.shift}:${i.questionNo}`));
     if (keys.size !== input.items.length) throw new HttpError(400, "the same question appears twice");
 

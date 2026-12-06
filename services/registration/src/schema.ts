@@ -50,6 +50,10 @@ export const applicants = pgTable(
     needsGroundFloor: boolean("needs_ground_floor").notNull().default(false),
     needsScribe: boolean("needs_scribe").notNull().default(false),
     feeWaiver: boolean("fee_waiver").notNull().default(false),
+    /** A waiver is claimed at application and settled only when staff approve it (null when none was claimed). */
+    waiverStatus: text("waiver_status", { enum: ["claimed", "approved", "rejected"] }),
+    waiverDecidedBy: text("waiver_decided_by"),
+    waiverNote: text("waiver_note"),
     /** pending until the fee is paid or waived. */
     feeStatus: text("fee_status", { enum: ["pending", "paid", "waived"] }).notNull().default("pending"),
     /** Application time from the cycle's clock. Allocation breaks ties by it. */

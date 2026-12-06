@@ -1,6 +1,8 @@
 /** Settings, read once from environment variables. Defaults suit `docker compose up` on a laptop. */
 export const config = {
   port: Number(process.env.PORT ?? 3000),
+  /** Allocation: which centres and shifts have seated candidates, so every one must report attendance. */
+  allocationUrl: process.env.ALLOCATION_URL ?? "http://127.0.0.1:3002",
   databaseUrl: process.env.DATABASE_URL ?? "postgres://evaluation:local-service-pw@127.0.0.1:55432/evaluation",
   amqpUrl: process.env.AMQP_URL ?? "amqp://parikshahub:local-rabbit-pw@127.0.0.1:5672",
   /** Sheets per scoring job. A crashed scorer redoes at most this many (already-scored ones are skipped). */

@@ -159,6 +159,19 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
     res.json(rows[0]);
   });
 
+  /** Every centre and shift with seated candidates in the active allocation: each must report attendance. */
+  app.get("/internal/cycles/:cycleId/expected-attendance", async (req, res) => {
+    const { rows } = await pool.query(
+      `select a.centre_id as "centreId", a.shift, count(*)::int as seated
+         from allocation_runs r join seat_assignments a on a.run_id = r.id
+         join centres c on c.id = a.centre_id and c.cancelled_at is null
+        where r.cycle_id = $1 and r.active
+        group by a.centre_id, a.shift order by a.centre_id, a.shift`,
+      [req.params.cycleId],
+    );
+    res.json(rows);
+  });
+
   // ---- admit cards ----
   app.post("/cycles/:cycleId/admit-cards/release", async (req, res) => {
     const result = await inTransaction(pool, (tx) => releaseCards(tx, req.params.cycleId as string, causeOf(req), systemClock));

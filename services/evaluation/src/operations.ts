@@ -20,7 +20,10 @@ export const keySetSchema = z.object({
   kind: z.enum(["provisional", "revised"]),
   reason: z.string().min(3),
   shifts: z.object({ "1": shiftKeySchema, "2": shiftKeySchema, "3": shiftKeySchema }),
+  /** Provisional key only: when objections close (on the exam's clock). Default: 7 days after publication. */
+  objectionsCloseAt: z.iso.datetime().optional(),
 });
+export const OBJECTION_WINDOW_MS = 7 * 24 * 3600_000;
 
 /**
  * Publish a new answer key version covering all three shift papers at once (last year a revision reached two shifts
@@ -34,8 +37,9 @@ export async function publishKeySet(pool: Pool, cycleId: string, input: z.infer<
     if (input.kind === "provisional" && version > 1) throw new HttpError(409, "a provisional key already exists; publish a revised one");
     await tx.query(`update key_sets set current = false where cycle_id = $1 and current`, [cycleId]);
     await tx.query(
-      `insert into key_sets (cycle_id, version, kind, reason, created_at, current) values ($1, $2, $3, $4, $5, true)`,
-      [cycleId, version, input.kind, input.reason, clock.now()],
+      `insert into key_sets (cycle_id, version, kind, reason, created_at, current, objections_close_at) values ($1, $2, $3, $4, $5, true, $6)`,
+      [cycleId, version, input.kind, input.reason, clock.now(),
+        input.kind === "provisional" ? new Date(input.objectionsCloseAt ?? clock.now().getTime() + OBJECTION_WINDOW_MS) : null],
     );
     for (const shift of [1, 2, 3] as const) {
       const k = input.shifts[String(shift) as "1"];

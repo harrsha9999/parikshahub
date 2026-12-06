@@ -9,7 +9,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { encodeSheet } from "@ph/contracts";
 import { containerName, startContainer, stopContainer } from "../support/docker.js";
-import { api, serviceDbUrl, waitFor } from "../support/http.js";
+import { allocatedCycle, api, serviceDbUrl, waitFor } from "../support/http.js";
 
 const E = process.env.EVALUATION_URL ?? "http://127.0.0.1:3003";
 const RES = process.env.RESULTS_URL ?? "http://127.0.0.1:3004";
@@ -87,6 +87,23 @@ describe("invariant 6: the publication gate", () => {
     await upload("HUB-01", batch, 1, sheets[1]!.bytes);
     expect((await gate(cycleId)).blockers.join()).not.toMatch(/have not arrived/);
   });
+});
+
+describe("invariant 6: every centre where candidates were seated must report attendance", () => {
+  it("holds publication while a seated centre has sent nothing, and opens once all have closed", async () => {
+    const cycleId = newCycle("centres");
+    await allocatedCycle(cycleId, 300, 61);
+    const silent = (b: any) => b.blockers.find((x: string) => x.includes("have not reported attendance"));
+    const before = await gate(cycleId);
+    expect(silent(before)).toBeTruthy();
+    const expected = (await api("GET", `${ALLOC}/internal/cycles/${cycleId}/expected-attendance`)).body as Array<{ centreId: string; shift: number }>;
+    expect(expected.length).toBeGreaterThan(0);
+    for (const e of expected.slice(1)) await api("POST", `${E}/cycles/${cycleId}/centres/${e.centreId}/shifts/${e.shift}/close`, { expectedRecords: 0 });
+    expect(silent(await gate(cycleId))).toContain("1 centre-shift(s)");
+    const last = expected[0]!;
+    await api("POST", `${E}/cycles/${cycleId}/centres/${last.centreId}/shifts/${last.shift}/close`, { expectedRecords: 0 });
+    expect(silent(await gate(cycleId))).toBeUndefined();
+  }, 300_000);
 });
 
 describe("invariant 10: a result needs its date of birth", () => {

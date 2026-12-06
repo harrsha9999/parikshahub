@@ -1,7 +1,7 @@
 import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { api, serviceDbUrl, URLS, waitFor } from "../support/http.js";
+import { api, serviceDbUrl, URLS, waitFor, approveWaivers } from "../support/http.js";
 
 /**
  * Scenario 17: "One event type changes shape. Services on the old and new versions run side by side, and nothing
@@ -47,6 +47,7 @@ describe("scenario 17: applicant.registered v1 and v2, written by old and new re
       expect(r.status).toBe(201);
       ids.push({ id: r.body.applicantId, via: via === R1 ? "v1" : "v2" });
     }
+    await approveWaivers(cycleId);
 
     // Both versions really were written.
     const versions = await reg.query<{ version: string; n: number }>(

@@ -16,7 +16,7 @@ interface Site { platform: string; board: string; tagline: string; helpdesk: str
 
 /** Tell every page that published data changed (the admin saved something), so they load it again. */
 export const dataChanged = () => window.dispatchEvent(new Event("ph-data-changed"));
-export interface KeySet { version: number; kind: "provisional" | "revised"; reason: string; publishedAt: string; current: boolean }
+export interface KeySet { version: number; kind: "provisional" | "revised"; reason: string; publishedAt: string; current: boolean; objectionsCloseAt?: string | null }
 export interface Revision { revision: number; publishAt: string; reason: string; rows: number; changed: number }
 export interface CardStatus { released: boolean; releasedAt: string | null; ready: number; current: number }
 

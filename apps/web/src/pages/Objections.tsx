@@ -15,7 +15,8 @@ export function Objections({ exam }: PageProps) {
   const notices = useExamNotices(exam?.id ?? null);
   if (!exam) return null;
   const current = notices?.keys.find((k) => k.current) ?? null;
-  const open = current?.kind === "provisional";
+  const closesAt = current?.objectionsCloseAt ? new Date(current.objectionsCloseAt) : null;
+  const open = current?.kind === "provisional" && (!closesAt || closesAt.getTime() > Date.now());
   return (
     <>
       <div className="page-head">
@@ -26,9 +27,14 @@ export function Objections({ exam }: PageProps) {
       </div>
       {notices && !open && (
         <div className="card">
-          <p>{current ? "The final (revised) answer key is published; objections are closed." : "No answer key has been published yet. Objections open with the provisional key."}</p>
+          <p>
+            {!current ? "No answer key has been published yet. Objections open with the provisional key."
+              : current.kind === "provisional" ? `Objections closed on ${closesAt?.toLocaleString("en-IN")}.`
+              : "The final (revised) answer key is published; objections are closed."}
+          </p>
         </div>
       )}
+      {open && closesAt && <div className="card"><p>Objections close on <strong>{closesAt.toLocaleString("en-IN")}</strong>.</p></div>}
       {!who ? <CandidateSignIn why="Objections are filed in your own name." onDone={remember} /> : <MyObjections who={who} open={open} onSignOut={() => remember(null)} />}
     </>
   );

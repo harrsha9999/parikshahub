@@ -1,7 +1,7 @@
 import { random, randomUUID } from "../support/seed.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { allocatedCycle, api, cardCounts, serviceDbUrl, URLS, waitFor, type ProgressRow } from "../support/http.js";
+import { allocatedCycle, api, cardCounts, serviceDbUrl, URLS, waitFor, type ProgressRow, approveWaivers } from "../support/http.js";
 
 /**
  * Scenario 3: "A centre with 900 candidates cancels three days before the exam. They are moved without disturbing
@@ -44,6 +44,7 @@ describe("scenario 3: a centre with about 900 candidates cancels before the exam
       });
       return r.body.applicantId as string;
     });
+    await approveWaivers(cycleId);
     await waitFor(
       () => alloc.query(`select count(*)::int as n from candidates where cycle_id = $1 and eligible and district_prefs is not null`, [cycleId]).then((r) => r.rows[0].n),
       (n) => n === REAL, "allocation knows the real applicants", 60_000,
