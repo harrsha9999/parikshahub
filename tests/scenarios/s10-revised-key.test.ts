@@ -132,7 +132,7 @@ describe("normalisation waits for sheets in human review", () => {
     // Before any sheet is read it is blocked for that reason ("no answer sheets read yet"); wait for the review one.
     const blocked = await waitFor(
       () => revisions(cycleId),
-      (r) => revision(r, 1)?.status === "blocked" && /human review/.test(revision(r, 1)?.blocked_reason ?? ""),
+      (r) => revision(r, 1)?.status === "blocked" && /3 sheet\(s\) in human review/.test(revision(r, 1)?.blocked_reason ?? ""),
       "blocked waiting for human review",
       60_000,
     );
