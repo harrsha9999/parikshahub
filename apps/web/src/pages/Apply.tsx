@@ -24,7 +24,13 @@ export function Apply({ exam }: PageProps) {
         <button className={mode === "new" ? "on" : ""} onClick={() => setMode("new")}>New application</button>
         <button className={mode === "mine" ? "on" : ""} onClick={() => setMode("mine")}>My application</button>
       </div>
-      {mode === "new" && <ApplicationForm cycleId={exam.id} onApplied={(w) => (remember(w), setMode("mine"))} />}
+      {mode === "new" && exam.applicationsClosedAt && (
+        <div className="card">
+          <h2>Applications are closed</h2>
+          <p>Applications for this exam closed on {new Date(exam.applicationsClosedAt).toLocaleString("en-IN")}, before seats were allocated. If you already applied, open <strong>My application</strong>.</p>
+        </div>
+      )}
+      {mode === "new" && !exam.applicationsClosedAt && <ApplicationForm cycleId={exam.id} onApplied={(w) => (remember(w), setMode("mine"))} />}
       {mode === "mine" && (who ? <MyApplication who={who} onSignOut={() => remember(null)} /> : <CandidateSignIn why="Add your photo, pay the fee or see your status." onDone={remember} />)}
     </>
   );

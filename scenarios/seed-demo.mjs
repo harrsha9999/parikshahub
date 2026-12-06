@@ -72,6 +72,8 @@ log(`${people.length} applicants registered`);
 // Fee waivers are claims until staff verify them: the board approves this list.
 const waivers = await call("POST", `${URL.registration}/cycles/${CYCLE}/waiver-claims/decide`, { decision: "approved", decidedBy: "demo seed", all: true });
 log(`${waivers.body.decided} fee waivers approved`);
+// Applications close before seats are allocated.
+await call("POST", `${URL.registration}/cycles/${CYCLE}/close-applications`);
 
 // Every registered candidate gets a photo (a plain coloured square: no real faces in demo data), so their admit
 // cards are built with it.

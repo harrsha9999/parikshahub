@@ -11,7 +11,7 @@ export interface Schedule {
   helpdesk?: string;
 }
 export interface Announcement { id: string; title: string; body: string; linkLabel: string | null; linkHref: string | null; publishedAt: string }
-export interface Exam { id: string; name: string; feePaise: number; openedAt: string; schedule: Schedule; announcements: Announcement[] }
+export interface Exam { id: string; name: string; feePaise: number; openedAt: string; applicationsClosedAt?: string | null; schedule: Schedule; announcements: Announcement[] }
 interface Site { platform: string; board: string; tagline: string; helpdesk: string; exams: Exam[] }
 
 /** Tell every page that published data changed (the admin saved something), so they load it again. */

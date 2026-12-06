@@ -204,6 +204,7 @@ export function Admin({ exam }: PageProps) {
         </div>
       )}
 
+      {schedule && <SeatsAndCards cycleId={examId} />}
       {schedule && <WaiverClaims cycleId={examId} />}
 
       {schedule && (
@@ -305,6 +306,112 @@ function WaiverClaims({ cycleId }: { cycleId: string }) {
           </tbody>
         </table>
       )}
+      {msg && <p className="note">{msg}</p>}
+    </div>
+  );
+}
+
+/**
+ * The board's three steps from applications to admit cards, in order: close applications, allocate seats (district
+ * preference, then application time; accessibility first), release admit cards. Each step shows its state.
+ */
+function SeatsAndCards({ cycleId }: { cycleId: string }) {
+  const [state, setState] = useState<{ closedAt: string | null; run: any | null; cards: { released: boolean; ready: number; current: number } | null } | null>(null);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const c = encodeURIComponent(cycleId);
+  const load = useCallback(async () => {
+    const [cycle, runs, cards] = await Promise.all([
+      staffFetch(`/api/registration/cycles/${c}`).then((r) => (r.ok ? r.json() : null)),
+      staffFetch(`/api/allocation/cycles/${c}/allocation-runs`).then((r) => (r.ok ? r.json() : [])),
+      fetch(`/public/admit-card-status/${c}`).then((r) => (r.ok ? r.json() : null)),
+    ]);
+    const run = (runs as any[]).find((x) => x.active) ?? (runs as any[]).at(-1) ?? null;
+    setState({ closedAt: cycle?.applications_closed_at ?? null, run, cards });
+  }, [c]);
+  useEffect(() => void load(), [load]);
+  // While seats are being allocated or cards made, keep the numbers moving.
+  useEffect(() => {
+    const working = state?.run && ["queued", "running"].includes(state.run.status);
+    const making = state?.cards && state.cards.released && state.cards.ready < state.cards.current;
+    if (!working && !making) return;
+    const t = setTimeout(() => void load(), 3000);
+    return () => clearTimeout(t);
+  }, [state, load]);
+
+  async function step(name: string, fn: () => Promise<string>) {
+    setBusy(name);
+    setMsg("");
+    try {
+      setMsg(await fn());
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setBusy("");
+    await load();
+  }
+  const post = async (url: string, body: unknown = {}) => {
+    const r = await staffFetch(url, { method: "POST", body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+    return j;
+  };
+
+  if (!state) return null;
+  const allocated = state.run?.active && state.run.status === "completed";
+  return (
+    <div className="card">
+      <h2>Seats and admit cards for {cycleId}</h2>
+      <p className="note">Do these in order. Applications must close first, so that the allocation includes everyone who applied.</p>
+      <table className="facts">
+        <tbody>
+          <tr>
+            <th>1. Close applications</th>
+            <td>
+              {state.closedAt ? <span className="badge ok">closed {new Date(state.closedAt).toLocaleString("en-IN")}</span> : (
+                <button disabled={Boolean(busy)} onClick={() => void step("close", async () => {
+                  await post(`/api/registration/cycles/${c}/close-applications`);
+                  return "Applications closed. The Apply page now says so.";
+                })}>Close applications</button>
+              )}
+            </td>
+          </tr>
+          <tr>
+            <th>2. Allocate seats</th>
+            <td>
+              {allocated ? (
+                <span className="badge ok">allocated: {state.run.candidates ?? "all"} candidate(s)</span>
+              ) : state.run && ["queued", "running"].includes(state.run.status) ? (
+                <span className="badge warn">allocating...</span>
+              ) : (
+                <>
+                  <button disabled={Boolean(busy) || !state.closedAt} onClick={() => void step("allocate", async () => {
+                    // A new exam has no centres yet: add the demo centres (30 districts, so every preference exists).
+                    if (!state.run) await post(`/api/allocation/cycles/${c}/centres/generate`, { seed: 7, centres: 30, districts: 30 }).catch(() => undefined);
+                    await post(`/api/allocation/cycles/${c}/allocation-runs`);
+                    return "Allocation started. Only applicants whose fee is paid or waived get a seat.";
+                  })}>Allocate seats</button>
+                  {state.run?.status === "failed" && <span className="error"> The last run failed; see the operations console.</span>}
+                  {!state.closedAt && <span className="note"> (close applications first)</span>}
+                </>
+              )}
+            </td>
+          </tr>
+          <tr>
+            <th>3. Release admit cards</th>
+            <td>
+              {state.cards?.released ? (
+                <span className="badge ok">released: {state.cards.ready} of {state.cards.current} ready to download</span>
+              ) : (
+                <button disabled={Boolean(busy) || !allocated} onClick={() => void step("release", async () => {
+                  const j = await post(`/api/allocation/cycles/${c}/admit-cards/release`);
+                  return `Admit cards released (${j.issued ?? j.cards ?? "all"} queued). Candidates can download them from the Admit card page as they are made.`;
+                })}>Release admit cards</button>
+              )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
       {msg && <p className="note">{msg}</p>}
     </div>
   );

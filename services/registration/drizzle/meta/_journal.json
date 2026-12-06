@@ -43,6 +43,13 @@
       "when": 1796551214068,
       "tag": "0005_waiver_review",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796572157783,
+      "tag": "0006_applications_close",
+      "breakpoints": true
     }
   ]
 }

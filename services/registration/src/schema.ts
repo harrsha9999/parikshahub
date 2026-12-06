@@ -30,6 +30,8 @@ export const cycles = pgTable("cycles", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   /** The published schedule (exam name, shift dates and times, reporting rules, instructions). Null: not public. */
   schedule: jsonb("schedule"),
+  /** When the board closed applications (before allocating seats); no applications after it. */
+  applicationsClosedAt: timestamp("applications_closed_at", { withTimezone: true }),
   scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
 });
 

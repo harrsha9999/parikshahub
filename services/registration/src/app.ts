@@ -7,7 +7,7 @@ import { inTransaction, log, newCause, publishEvent, withTrace, type Cause, requ
 import { announcementSchema, examScheduleSchema, siteSettingsSchema, type SiteSettings } from "@ph/contracts";
 import { applicationSchema, decideWaivers, registerApplicant, waiverDecisionSchema } from "./applicants.js";
 import { config } from "./config.js";
-import { Conflict, NotFound } from "./cycles.js";
+import { clockFor, Conflict, NotFound } from "./cycles.js";
 import { isValidGatewaySignature } from "./gateway-client.js";
 import { checkInvariants } from "./invariants.js";
 import { applyGatewayVerdict, startPayment } from "./payments.js";
@@ -147,6 +147,7 @@ export function createApp(pool: Pool, photos: Storage) {
     const settings = await currentSettings();
     const { rows } = await pool.query(
       `select c.id, c.name, c.fee_paise as "feePaise", c.created_at as "openedAt", c.schedule,
+              c.applications_closed_at as "applicationsClosedAt",
               coalesce((select json_agg(json_build_object('id', a.id, 'title', a.title, 'body', a.body, 'linkLabel', a.link_label,
                                                           'linkHref', a.link_href, 'publishedAt', a.published_at) order by a.published_at desc)
                           from announcements a where a.cycle_id = c.id and a.removed_at is null), '[]') as announcements
@@ -190,8 +191,13 @@ export function createApp(pool: Pool, photos: Storage) {
   /** Apply for an exam whose schedule is published. Anyone may apply; the answer is the applicant id to keep. */
   app.post("/public/exams/:cycleId/apply", async (req, res) => {
     const cycleId = req.params.cycleId as string;
-    const open = await pool.query(`select 1 from cycles where id = $1 and schedule is not null`, [cycleId]);
-    if (!open.rowCount) throw new NotFound("no open examination with that id");
+    const open = await pool.query<{ applications_closed_at: Date | null }>(
+      `select applications_closed_at from cycles where id = $1 and schedule is not null`,
+      [cycleId],
+    );
+    if (!open.rows[0]) throw new NotFound("no open examination with that id");
+    const closed = open.rows[0].applications_closed_at;
+    if (closed) throw new Conflict(`applications for this exam closed on ${closed.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST`);
     const input = applicationSchema.parse(req.body);
     res.status(201).json(await registerApplicant(pool, cycleId, input, causeOf(req)));
   });
@@ -293,6 +299,16 @@ export function createApp(pool: Pool, photos: Storage) {
       amountPaise: b.amount_paise,
       items: (b.items ?? []).map((i) => ({ shift: i.shift, questionNo: i.question_no, claimedAnswer: i.claimed_answer, status: i.status })),
     });
+  });
+
+  /** Close applications (before seats are allocated). Safe to repeat: the first closing time stays. */
+  app.post("/cycles/:cycleId/close-applications", async (req, res) => {
+    const { rows } = await pool.query<{ applications_closed_at: Date }>(
+      `update cycles set applications_closed_at = coalesce(applications_closed_at, $2) where id = $1 returning applications_closed_at`,
+      [req.params.cycleId, (await clockFor(pool, req.params.cycleId as string)).now()],
+    );
+    if (!rows[0]) throw new NotFound("no such cycle");
+    res.json({ cycleId: req.params.cycleId, applicationsClosedAt: rows[0].applications_closed_at });
   });
 
   // ---- fee waivers: claimed at application, verified by staff ----

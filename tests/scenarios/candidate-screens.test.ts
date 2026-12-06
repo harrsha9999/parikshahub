@@ -186,5 +186,13 @@ describe("candidate screens through the public gateway", () => {
     // Out of review: its scan is no longer offered, and the queue is empty.
     expect((await call("GET", `/api/evaluation/review/${claim.body.id}/scan`, undefined, { authorization: EXPERT })).status).toBe(404);
     expect((await call("POST", `/api/evaluation/cycles/${cycleId}/review/claim`, { reviewer: "expert" }, { authorization: EXPERT })).status).toBe(204);
+
+    // Once the board closes applications (before allocating seats), nobody can apply late.
+    expect((await api("POST", `${REG}/cycles/${cycleId}/close-applications`)).status).toBe(200);
+    const late = await call("POST", `/public/exams/${cycleId}/apply`, {
+      fullName: "Too Late", dateOfBirth: "2000-01-01", phone: "9811100000", districtPrefs: ["D01", "D02", "D03"],
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.error).toContain("applications for this exam closed");
   }, 120_000);
 });
