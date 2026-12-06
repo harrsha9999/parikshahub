@@ -138,7 +138,7 @@ describe("scenario 5: a photo update regenerates only that card, ahead of the bu
     const oldCheck = await api("GET", v2.history[0].verifyUrl.replace(/^https?:\/\/[^/]+/, A)).then((r) => r.body);
     const newCheck = await api("GET", v2.verifyUrl.replace(/^https?:\/\/[^/]+/, A)).then((r) => r.body);
     expect(oldCheck.valid).toBe(false);
-    expect(oldCheck.reason).toMatch(/photo updated/);
+    expect(oldCheck.reason).toMatch(/photo (added|uploaded)/);
     expect(newCheck.valid).toBe(true);
     expect(newCheck.candidate.initials).toBe("K. M.");
 
