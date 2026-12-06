@@ -22,6 +22,22 @@
 	handle /public/exams {
 		reverse_proxy registration:3000
 	}
+	# The candidate's own pages (apply, photo, pay, objections): no login, id + date of birth checked by registration.
+	handle /public/exams/* {
+		reverse_proxy registration:3000
+	}
+	handle /public/applicants/* {
+		reverse_proxy registration:3000
+	}
+	# The payment gateway's hosted checkout (the simulator stands in for it): see an order, pay it. Nothing else.
+	@checkout {
+		path_regexp checkout ^/checkout/orders/[A-Za-z0-9_-]{1,64}(/pay)?$
+		method GET POST
+	}
+	handle @checkout {
+		uri replace /checkout/ /gateway/ 1
+		reverse_proxy simulators:4000
+	}
 	handle /public/answer-keys/* {
 		reverse_proxy evaluation:3000
 	}

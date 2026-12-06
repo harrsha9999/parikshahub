@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
+import { cycleClock, inTransaction, log, newCause, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { explainChange } from "./explain.js";
 import { decideObjection, decisionSchema, fileObjections, objectionSchema } from "./objections.js";
@@ -19,6 +19,7 @@ import {
   reviewSchema,
   submitReview,
 } from "./operations.js";
+import { decodeSheet } from "@ph/contracts";
 import { queueScoreAll } from "./scoring.js";
 import { announceBatch, completeBatch, HttpError, receiveSheet } from "./sheets.js";
 
@@ -27,6 +28,8 @@ const causeOf = (req: Request<any>): Cause => (req as unknown as Traced).cause;
 const clock = systemClock;
 
 export function createApp(pool: Pool, storage: Storage) {
+  /** The clock of one exam cycle: every deadline and timestamp for that exam follows it (scenario tests move it). */
+  const at = (cycleId: string) => cycleClock(pool, cycleId);
   const app = express();
   app.use(express.json({ limit: "5mb" }));
   app.use((req: Request, res: Response, next: NextFunction) => {
@@ -53,7 +56,7 @@ export function createApp(pool: Pool, storage: Storage) {
   /** Announce (or re-announce) a batch's manifest. Answers with the sheets still missing. */
   app.put("/hubs/:hubId/batches/:batchId", async (req, res) => {
     const body = manifestSchema.parse(req.body);
-    res.json(await announceBatch(pool, req.params.hubId as string, req.params.batchId as string, body.cycleId, body.sheets, clock));
+    res.json(await announceBatch(pool, req.params.hubId as string, req.params.batchId as string, body.cycleId, body.sheets, await at(body.cycleId)));
   });
 
   app.get("/hubs/:hubId/batches/:batchId", async (req, res) => {
@@ -85,11 +88,12 @@ export function createApp(pool: Pool, storage: Storage) {
   // ---- answer keys and scoring ----
   app.post("/cycles/:cycleId/key-sets", async (req, res) => {
     const input = keySetSchema.parse(req.body);
-    res.status(201).json(await publishKeySet(pool, req.params.cycleId as string, input, causeOf(req), clock));
+    res.status(201).json(await publishKeySet(pool, req.params.cycleId as string, input, causeOf(req), await at(req.params.cycleId as string)));
   });
 
   /** Queue any readable sheet not yet scored against a key version (safe to repeat). */
   app.post("/cycles/:cycleId/key-sets/:version/score", async (req, res) => {
+    const clock = await at(req.params.cycleId as string);
     const result = await inTransaction(pool, (tx) =>
       queueScoreAll(tx, req.params.cycleId as string, Number(req.params.version), causeOf(req), clock),
     );
@@ -186,7 +190,7 @@ export function createApp(pool: Pool, storage: Storage) {
   // ---- objections to the provisional key ----
   app.post("/cycles/:cycleId/objections", async (req, res) => {
     const input = objectionSchema.parse(req.body);
-    res.status(201).json(await fileObjections(pool, req.params.cycleId as string, input, causeOf(req), clock));
+    res.status(201).json(await fileObjections(pool, req.params.cycleId as string, input, causeOf(req), await at(req.params.cycleId as string)));
   });
 
   app.get("/objection-batches/:batchId", async (req, res) => {
@@ -220,24 +224,49 @@ export function createApp(pool: Pool, storage: Storage) {
   // ---- attendance ----
   app.post("/cycles/:cycleId/attendance", async (req, res) => {
     const input = attendanceSchema.parse(req.body);
-    res.json(await recordAttendance(pool, req.params.cycleId as string, input, causeOf(req), clock));
+    res.json(await recordAttendance(pool, req.params.cycleId as string, input, causeOf(req), await at(req.params.cycleId as string)));
   });
 
   app.post("/cycles/:cycleId/centres/:centreId/shifts/:shift/close", async (req, res) => {
     const { expectedRecords } = z.object({ expectedRecords: z.int().nonnegative() }).parse(req.body);
-    await closeCentreShift(pool, req.params.cycleId as string, req.params.centreId as string, Number(req.params.shift), expectedRecords, clock);
+    await closeCentreShift(pool, req.params.cycleId as string, req.params.centreId as string, Number(req.params.shift), expectedRecords, await at(req.params.cycleId as string));
     res.json({ closed: true });
   });
 
   // ---- human review ----
   app.post("/cycles/:cycleId/review/claim", async (req, res) => {
     const { reviewer } = z.object({ reviewer: z.string().min(1) }).parse(req.body);
-    const sheet = await claimReview(pool, req.params.cycleId as string, reviewer, clock);
+    const sheet = await claimReview(pool, req.params.cycleId as string, reviewer, await at(req.params.cycleId as string));
     if (!sheet) {
       res.status(204).end();
       return;
     }
     res.json(sheet);
+  });
+
+  /**
+   * What the scanner captured on a sheet in review, for the expert reading it: the header and the 150 marks as they
+   * appear on the scan (a smudge or a double mark is why the machine could not settle it). Only while it is in review.
+   */
+  app.get("/review/:sheetId/scan", async (req, res) => {
+    const sheetId = z.uuid().parse(req.params.sheetId);
+    const { rows } = await pool.query<{ object_key: string; status: string; claimed_by: string | null; claimed_until: Date | null; problem: string | null }>(
+      `select s.object_key, t.status, t.claimed_by, t.claimed_until, s.problem
+         from review_tasks t join sheets s on s.id = t.sheet_id where t.sheet_id = $1`,
+      [sheetId],
+    );
+    const t = rows[0];
+    if (!t || t.status !== "open") throw new HttpError(404, "this sheet is not waiting for review");
+    const scan = decodeSheet(await storage.get(t.object_key));
+    res.json({
+      sheetId,
+      claimedBy: t.claimed_by,
+      claimedUntil: t.claimed_until,
+      problem: t.problem,
+      header: scan.ok ? scan.header : null,
+      marks: scan.ok ? scan.responses : null,
+      unreadable: scan.ok ? null : scan.problem,
+    });
   });
 
   app.post("/review/:sheetId", async (req, res) => {
@@ -248,7 +277,7 @@ export function createApp(pool: Pool, storage: Storage) {
   // ---- scale data (operator only) ----
   app.post("/cycles/:cycleId/synthetic-sheets", async (req, res) => {
     const { count, seed } = z.object({ count: z.int().min(1).max(1_000_000), seed: z.int().default(1) }).parse(req.body);
-    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, count, seed, clock));
+    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, count, seed, await at(req.params.cycleId as string)));
   });
 
   /**
@@ -325,7 +354,7 @@ export function createApp(pool: Pool, storage: Storage) {
     const { candidates, seed } = z
       .object({ candidates: z.array(z.object({ candidateId: z.uuid(), shift: z.int().min(1).max(3) })).min(1).max(100_000), seed: z.int().default(1) })
       .parse(req.body);
-    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, candidates.length, seed, clock, candidates));
+    res.status(201).json(await generateReadSheets(pool, req.params.cycleId as string, candidates.length, seed, await at(req.params.cycleId as string), candidates));
   });
 
   app.get("/internal/invariants", async (req, res) => {

@@ -155,6 +155,7 @@ services:
       DATABASE_URL: postgres://registration:${SERVICE_DB_PASSWORD:-local-service-pw}@postgres:5432/registration
       AMQP_URL: *amqp-url
       GATEWAY_URL: http://simulators:4000/gateway
+      EVALUATION_URL: http://evaluation:3000
       GATEWAY_SECRET: ${GATEWAY_SECRET:-local-gateway-secret}
     ports:
       - "127.0.0.1:3001:3000"

@@ -175,6 +175,95 @@ export function createApp(pool: Pool, photos: Storage) {
     res.json({ cycleId, clockOffsetMs: offset });
   });
 
+  // ---- the candidate's own pages: apply, photo, pay, objections (no login; id + date of birth prove who asks) ----
+
+  /** Apply for an exam whose schedule is published. Anyone may apply; the answer is the applicant id to keep. */
+  app.post("/public/exams/:cycleId/apply", async (req, res) => {
+    const cycleId = req.params.cycleId as string;
+    const open = await pool.query(`select 1 from cycles where id = $1 and schedule is not null`, [cycleId]);
+    if (!open.rowCount) throw new NotFound("no open examination with that id");
+    const input = applicationSchema.parse(req.body);
+    res.status(201).json(await registerApplicant(pool, cycleId, input, causeOf(req)));
+  });
+
+  /** The applicant, only to someone who gives the matching date of birth (a wrong one looks like no applicant). */
+  async function ownApplicant(id: string, dob: unknown) {
+    if (!z.uuid().safeParse(id).success || typeof dob !== "string" || !z.iso.date().safeParse(dob).success) throw new NotFound("no applicant with these details");
+    const { rows } = await pool.query<{ id: string; cycle_id: string }>(
+      `select id, cycle_id from applicants where id = $1 and date_of_birth = $2`,
+      [id, dob],
+    );
+    if (!rows[0]) throw new NotFound("no applicant with these details");
+    return rows[0];
+  }
+
+  app.get("/public/applicants/:id", async (req, res) => {
+    const a = await ownApplicant(req.params.id, req.query.dob);
+    const { rows } = await pool.query(
+      `select a.id as "applicantId", a.cycle_id as "cycleId", c.name as "examName", a.application_no as "applicationNo",
+              a.full_name as "fullName", a.fee_status as "feeStatus", c.fee_paise as "feePaise", a.photo_version as "photoVersion",
+              a.applied_at as "appliedAt"
+         from applicants a join cycles c on c.id = a.cycle_id where a.id = $1`,
+      [a.id],
+    );
+    const orders = await pool.query(
+      `select id as "orderId", purpose, reference_id as "referenceId", status, amount_paise as "amountPaise",
+              gateway_order_id as "gatewayOrderId", created_at as "createdAt"
+         from payment_orders where applicant_id = $1 order by created_at`,
+      [a.id],
+    );
+    const objections = await pool.query(
+      `select batch_id as "batchId", items, amount_paise as "amountPaise", status, created_at as "createdAt"
+         from objection_requests where applicant_id = $1 order by created_at`,
+      [a.id],
+    );
+    res.json({ ...rows[0], orders: orders.rows, objections: objections.rows });
+  });
+
+  app.post("/public/applicants/:id/photo", express.raw({ type: ["image/jpeg", "image/png"], limit: "400kb" }), async (req, res) => {
+    const a = await ownApplicant(req.params.id as string, req.query.dob);
+    const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    res.status(201).json(await updatePhoto(pool, photos, a.id, body, causeOf(req)));
+  });
+
+  /** Start (or resume) paying the exam fee or an objection batch. Pressing Pay twice returns the same order. */
+  app.post("/public/applicants/:id/payments", async (req, res) => {
+    const a = await ownApplicant(req.params.id as string, req.query.dob);
+    const body = z
+      .object({ purpose: z.enum(["exam_fee", "objection"]).default("exam_fee"), referenceId: z.string().max(64).default("") })
+      .parse(req.body ?? {});
+    const result = await startPayment(pool, a.id, body.purpose, body.referenceId);
+    res.status(result.result === "order" ? 200 : 409).json(result);
+  });
+
+  /** File objections against the provisional key, as this candidate; evaluation keeps them, registration takes the fee. */
+  app.post("/public/applicants/:id/objections", async (req, res) => {
+    const a = await ownApplicant(req.params.id as string, req.query.dob);
+    const items = z.object({ items: z.array(z.unknown()).min(1).max(150) }).parse(req.body).items;
+    const answer = await fetch(`${config.evaluationUrl}/cycles/${encodeURIComponent(a.cycle_id)}/objections`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-trace-id": causeOf(req).traceId },
+      body: JSON.stringify({ candidateId: a.id, items }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    res.status(answer.status).json(await answer.json().catch(() => ({ error: "evaluation gave no answer" })));
+  });
+
+  /** One of this candidate's objection batches, with each question's decision. */
+  app.get("/public/applicants/:id/objections/:batchId", async (req, res) => {
+    const a = await ownApplicant(req.params.id as string, req.query.dob);
+    const own = await pool.query(`select 1 from objection_requests where batch_id::text = $1 and applicant_id = $2`, [req.params.batchId, a.id]);
+    if (!own.rowCount) throw new NotFound("no such objection batch");
+    const answer = await fetch(`${config.evaluationUrl}/objection-batches/${encodeURIComponent(req.params.batchId)}`, { signal: AbortSignal.timeout(15_000) });
+    const b = (await answer.json()) as { status: string; amount_paise: number; items: Array<{ shift: number; question_no: number; claimed_answer: string; status: string }> };
+    res.status(answer.status).json({
+      batchId: req.params.batchId,
+      status: b.status,
+      amountPaise: b.amount_paise,
+      items: (b.items ?? []).map((i) => ({ shift: i.shift, questionNo: i.question_no, claimedAnswer: i.claimed_answer, status: i.status })),
+    });
+  });
+
   // ---- applicants ----
   app.post("/cycles/:cycleId/applicants", async (req, res) => {
     const input = applicationSchema.parse(req.body);

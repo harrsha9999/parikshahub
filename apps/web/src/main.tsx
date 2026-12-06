@@ -2,11 +2,14 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { useExams, type Exam } from "./data.js";
 import { Admin } from "./pages/Admin.js";
+import { Apply } from "./pages/Apply.js";
 import { AdmitCard } from "./pages/AdmitCard.js";
 import { AnswerKeys } from "./pages/AnswerKeys.js";
 import { Home } from "./pages/Home.js";
+import { Objections } from "./pages/Objections.js";
 import { Operations } from "./pages/Operations.js";
 import { ResultLookup } from "./pages/ResultLookup.js";
+import { Review } from "./pages/Review.js";
 import { VerifyCard } from "./pages/VerifyCard.js";
 import "./styles.css";
 
@@ -15,11 +18,14 @@ export interface PageProps { exam: Exam | null; helpdesk?: string }
 /** A small app does not need a routing library: the page is the part of the address after "#". */
 const PAGES: Record<string, { title: string; staff?: boolean; render: (p: PageProps) => React.ReactElement }> = {
   "/": { title: "Home", render: (p) => <Home {...p} /> },
+  "/apply": { title: "Apply", render: (p) => <Apply {...p} /> },
   "/card": { title: "Admit card", render: (p) => <AdmitCard {...p} /> },
   "/keys": { title: "Answer key", render: (p) => <AnswerKeys {...p} /> },
+  "/objections": { title: "Objections", render: (p) => <Objections {...p} /> },
   "/results": { title: "Result", render: (p) => <ResultLookup {...p} /> },
   "/verify": { title: "Verify a card", render: () => <VerifyCard /> },
   "/ops": { title: "Operations console", staff: true, render: () => <Operations /> },
+  "/review": { title: "Sheet review", staff: true, render: (p) => <Review {...p} /> },
   "/admin": { title: "Admin", staff: true, render: (p) => <Admin {...p} /> },
 };
 

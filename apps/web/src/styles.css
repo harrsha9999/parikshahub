@@ -123,3 +123,11 @@ button:disabled { opacity: 0.6; cursor: default; }
 textarea { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; width: 100%; }
 td input, td select { width: 100%; }
 details summary { cursor: pointer; color: var(--brand); font-size: 14px; }
+.segmented { margin-bottom: 14px; }
+fieldset.inline { display: flex; gap: 10px; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; }
+fieldset.inline legend { font-size: 13px; color: var(--ink-2); padding: 0 4px; }
+.key-cell select.ans { border: 0; background: transparent; font: inherit; font-weight: 700; padding: 0; }
+table.facts input, table.facts select { max-width: 160px; }
+label.check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+label.check input { width: auto; margin: 0; }
+table.facts select { min-width: 64px; }
