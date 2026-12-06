@@ -129,7 +129,13 @@ describe("normalisation waits for sheets in human review", () => {
     await api("POST", `${SIM}/hub/batches`, { cycleId, hubId: "HUB-10", batchId: `${cycleId}-B1`, candidates: people, illegible: 3 });
     await api("POST", `${SIM}/hub/batches/${cycleId}-B1/upload`, {}, { timeoutMs: UPLOAD_TIMEOUT_MS });
 
-    const blocked = await waitFor(() => revisions(cycleId), (r) => revision(r, 1)?.status === "blocked", "blocked", 60_000);
+    // Before any sheet is read it is blocked for that reason ("no answer sheets read yet"); wait for the review one.
+    const blocked = await waitFor(
+      () => revisions(cycleId),
+      (r) => revision(r, 1)?.status === "blocked" && /human review/.test(revision(r, 1)?.blocked_reason ?? ""),
+      "blocked waiting for human review",
+      60_000,
+    );
     expect(revision(blocked, 1)!.blocked_reason).toMatch(/3 sheet\(s\) in human review/);
     expect(blocked.normalisations).toHaveLength(0);
 
