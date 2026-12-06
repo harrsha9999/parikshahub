@@ -316,3 +316,10 @@ export const cycleCounters = pgTable("cycle_counters", {
   sheetsReceived: bigint("sheets_received", { mode: "number" }).notNull().default(0),
   duplicateReceipts: bigint("duplicate_receipts", { mode: "number" }).notNull().default(0),
 });
+
+/** Each exam cycle's clock offset, followed from registration's cycle.clock_set events (newest setting wins). */
+export const cycleClocks = pgTable("cycle_clocks", {
+  cycleId: text("cycle_id").primaryKey(),
+  offsetMs: bigint("offset_ms", { mode: "number" }).notNull(),
+  setAt: bigint("set_at", { mode: "number" }).notNull(),
+});

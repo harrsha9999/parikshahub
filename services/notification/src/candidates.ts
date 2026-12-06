@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { RedisClientType } from "redis";
 import type { Clock } from "@ph/clock";
-import { inTransaction, log, sendJob, type Cause } from "@ph/messaging";
+import { cycleClock, cycleNowSql, inTransaction, log, sendJob, type Cause } from "@ph/messaging";
 import { config, QUEUES } from "./config.js";
 
 type Channel = "sms" | "whatsapp";
@@ -24,6 +24,7 @@ export async function queueNews(
   clock: Clock,
   windowSeconds = config.windowSeconds,
 ) {
+  clock = await cycleClock(tx, cycleId, clock); // stamped on the exam's clock, like the deadlines that read it
   const smsCapacity = Math.floor(config.smsPerSecond * 0.95) * windowSeconds;
   const inserted = await tx.query<{ id: string; primary_channel: Channel }>(
     `insert into notifications (id, cycle_id, candidate_id, key, text, primary_channel, status, created_at)
@@ -94,7 +95,7 @@ export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Cha
     const claim = await pool.query<{ phone: string; text: string }>(
       `with c as (
          insert into deliveries (notification_id, channel, status, attempted_at)
-         select n.id, $2, 'sending', now() from notifications n where n.id = $1 and n.status = 'queued'
+         select n.id, $2, 'sending', ${cycleNowSql("n.cycle_id")} from notifications n where n.id = $1 and n.status = 'queued'
          on conflict do nothing returning notification_id)
        select ct.phone, n.text from c join notifications n on n.id = c.notification_id join contacts ct on ct.candidate_id = n.candidate_id`,
       [id, channel],
@@ -137,18 +138,21 @@ export async function sendBatch(pool: Pool, redis: RedisClientType, channel: Cha
   return sent;
 }
 
+/** "Now" on the clock of the exam a notification ($1) belongs to: receipt deadlines are the exam's, not the wall's. */
+const CYCLE_NOW_OF_NOTIFICATION = cycleNowSql("(select cycle_id from notifications where id = $1)");
+
 /** A vendor's delivery receipt: the notification is delivered (whichever channel got there). */
 export async function recordReceipt(pool: Pool, channel: Channel, ref: string, messageId: string) {
   const [notificationId, refChannel] = ref.split(":");
   if (refChannel !== channel || !notificationId) return false;
   return inTransaction(pool, async (tx) => {
     const d = await tx.query(
-      `update deliveries set status = 'delivered', receipt_at = now(), vendor_message_id = coalesce(vendor_message_id, $3)
+      `update deliveries set status = 'delivered', receipt_at = ${CYCLE_NOW_OF_NOTIFICATION}, vendor_message_id = coalesce(vendor_message_id, $3)
         where notification_id = $1 and channel = $2 returning 1`,
       [notificationId, channel, messageId],
     );
     if (!d.rowCount) return false;
-    await tx.query(`update notifications set status = 'delivered', delivered_at = now() where id = $1 and status <> 'delivered'`, [notificationId]);
+    await tx.query(`update notifications set status = 'delivered', delivered_at = ${CYCLE_NOW_OF_NOTIFICATION} where id = $1 and status <> 'delivered'`, [notificationId]);
     return true;
   });
 }
@@ -187,8 +191,8 @@ export async function sweepOnce(pool: Pool, cause: Cause, clock: Clock) {
          from notifications n join deliveries d on d.notification_id = n.id
         where n.status = 'queued' and d.status in ('sending', 'accepted', 'refused')
           and (d.status = 'refused'
-               or (d.channel = 'sms' and d.attempted_at < now() - make_interval(secs => $1::double precision / 1000))
-               or (d.channel = 'whatsapp' and d.attempted_at < now() - make_interval(secs => $2::double precision / 1000)))
+               or (d.channel = 'sms' and d.attempted_at < ${cycleNowSql("n.cycle_id")} - make_interval(secs => $1::double precision / 1000))
+               or (d.channel = 'whatsapp' and d.attempted_at < ${cycleNowSql("n.cycle_id")} - make_interval(secs => $2::double precision / 1000)))
           and not exists (select 1 from deliveries o where o.notification_id = n.id and o.channel <> d.channel)
         limit 5000`,
       [config.smsReceiptTimeoutMs, config.whatsappReceiptTimeoutMs],
@@ -210,8 +214,8 @@ export async function sweepOnce(pool: Pool, cause: Cause, clock: Clock) {
         where n.status = 'queued'
           and (select count(*) from deliveries d where d.notification_id = n.id) = 2
           and not exists (select 1 from deliveries d where d.notification_id = n.id and (
-                (d.channel = 'sms' and d.attempted_at >= now() - make_interval(secs => $1::double precision / 1000))
-             or (d.channel = 'whatsapp' and d.attempted_at >= now() - make_interval(secs => $2::double precision / 1000))))
+                (d.channel = 'sms' and d.attempted_at >= ${cycleNowSql("n.cycle_id")} - make_interval(secs => $1::double precision / 1000))
+             or (d.channel = 'whatsapp' and d.attempted_at >= ${cycleNowSql("n.cycle_id")} - make_interval(secs => $2::double precision / 1000))))
         returning n.id, n.candidate_id`,
       [config.smsReceiptTimeoutMs, config.whatsappReceiptTimeoutMs],
     );

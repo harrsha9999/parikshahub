@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import type { Clock } from "@ph/clock";
-import { inTransaction, log, newCause, publishEvent, withTrace } from "@ph/messaging";
+import { cycleClock, inTransaction, log, newCause, publishEvent, withTrace } from "@ph/messaging";
 
 /**
  * Normalisation (from the brief):
@@ -98,6 +98,7 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
   let advanced = 0;
   for (const p of rows) {
     const cause = newCause();
+    const cyc = await cycleClock(pool, p.cycle_id, clock); // the exam's own clock
     await withTrace({ traceId: cause.traceId }, () =>
       inTransaction(pool, async (tx) => {
         const locked = await tx.query<{ ok: boolean }>(`select pg_try_advisory_xact_lock(hashtext('coord:' || $1)) as ok`, [p.cycle_id]);
@@ -118,7 +119,7 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
           const reason = `waiting for ${inReview} sheet(s) in human review and ${unread} not yet read; normalisation needs every sheet`;
           await tx.query(
             `update revision_processes set status = 'blocked', blocked_reason = $3, updated_at = $4 where cycle_id = $1 and key_version = $2`,
-            [p.cycle_id, p.key_version, reason, clock.now()],
+            [p.cycle_id, p.key_version, reason, cyc.now()],
           );
           return;
         }
@@ -127,22 +128,22 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
           await tx.query(
             `update revision_processes set status = 'blocked', blocked_reason = $3, updated_at = $4
               where cycle_id = $1 and key_version = $2 and blocked_reason is distinct from $3`,
-            [p.cycle_id, p.key_version, "no answer sheets read yet for this cycle", clock.now()],
+            [p.cycle_id, p.key_version, "no answer sheets read yet for this cycle", cyc.now()],
           );
           return;
         }
         if (unscored > 0) {
           await tx.query(
             `update revision_processes set status = 'rescoring', blocked_reason = $3, updated_at = $4 where cycle_id = $1 and key_version = $2`,
-            [p.cycle_id, p.key_version, `${unscored} sheet(s) still to score`, clock.now()],
+            [p.cycle_id, p.key_version, `${unscored} sheet(s) still to score`, cyc.now()],
           );
           return;
         }
-        const result = await normalise(tx, p.cycle_id, p.key_version, `key version ${p.key_version} fully scored`, clock);
+        const result = await normalise(tx, p.cycle_id, p.key_version, `key version ${p.key_version} fully scored`, cyc);
         await tx.query(
           `update revision_processes set status = 'normalised', blocked_reason = null, norm_version = $3, updated_at = $4
             where cycle_id = $1 and key_version = $2`,
-          [p.cycle_id, p.key_version, result.version, clock.now()],
+          [p.cycle_id, p.key_version, result.version, cyc.now()],
         );
         await publishEvent(
           tx,
@@ -160,7 +161,7 @@ export async function coordinateOnce(pool: Pool, clock: Clock): Promise<number> 
             },
           },
           cause,
-          clock,
+          cyc,
         );
         log.info({ cycleId: p.cycle_id, keyVersion: p.key_version, normVersion: result.version, candidates: result.candidates }, "marks normalised");
         advanced++;

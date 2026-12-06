@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
-import { log, publishEvent, type Cause } from "@ph/messaging";
+import { cycleClock, log, publishEvent, type Cause } from "@ph/messaging";
 import type { Clock } from "@ph/clock";
 import { allocate, hashAssignments, moveDisplaced, type Assignment, type CandidateInput, type CentreInput } from "./algorithm.js";
 import { reissueCard } from "./cards.js";
@@ -19,6 +19,7 @@ export async function executeRun(tx: PoolClient, runId: string, cause: Cause, cl
   if (!row) throw new Error(`no allocation run ${runId}`);
   if (row.status === "completed" || row.status === "failed") return;
   const cycleId = row.cycle_id;
+  clock = await cycleClock(tx, cycleId, clock);
   const started = Date.now();
 
   const { centres, candidates, inputHash, amendments } = await loadSnapshot(tx, cycleId);

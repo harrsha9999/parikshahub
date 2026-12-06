@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { Clock } from "@ph/clock";
-import { causedBy, inTransaction, PermanentError, publishEvent, type Cause, type Envelope } from "@ph/messaging";
+import { causedBy, cycleClock, inTransaction, PermanentError, publishEvent, recordCycleClock, type Cause, type Envelope } from "@ph/messaging";
 import { currentKeyVersion } from "./scoring.js";
 import { HttpError } from "./sheets.js";
 
@@ -71,11 +71,13 @@ export async function fileObjections(pool: Pool, cycleId: string, input: z.infer
 
 /** Registration says the batch is paid: its objections go to the subject experts. Idempotent. */
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient, clock: Clock) {
+  if (message.type === "cycle.clock_set") return recordCycleClock(tx, message.data);
   if (message.type !== "objection.paid") throw new PermanentError(`unexpected event ${message.type}`);
   const data = z.object({ batchId: z.uuid() }).parse(message.data);
+  const now = (await cycleClock(tx, message.cycleId, clock)).now();
   await tx.query(
     `update objection_batches set status = 'paid', paid_at = $2 where id = $1 and status = 'awaiting_payment'`,
-    [data.batchId, clock.now()],
+    [data.batchId, now],
   );
 }
 
@@ -101,6 +103,7 @@ export async function decideObjection(pool: Pool, itemId: string, input: z.infer
     if (!item) throw new HttpError(404, "no such objection");
     if (item.batch_status !== "paid") throw new HttpError(409, "this objection has not been paid for");
     if (item.status !== "pending") return { itemId, status: item.status, changed: false };
+    clock = await cycleClock(tx, item.cycle_id, clock);
     await tx.query(
       `update objection_items set status = $2, decided_by = $3, decision_note = $4, decided_at = $5 where id = $1`,
       [itemId, input.decision, input.decidedBy, input.note, clock.now()],

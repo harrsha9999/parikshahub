@@ -1,7 +1,7 @@
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import type { Clock } from "@ph/clock";
-import { log } from "@ph/messaging";
+import { cycleClock, cycleNowSql, log } from "@ph/messaging";
 import { config } from "./config.js";
 
 /**
@@ -35,6 +35,7 @@ export async function queueDepartmentMessage(
   clock: Clock,
 ) {
   await tx.query(`select pg_advisory_xact_lock(hashtext('dept:' || $1 || ':' || $2))`, [cycleId, departmentCode]);
+  clock = await cycleClock(tx, cycleId, clock); // retries and the 48-hour give-up run on the exam's clock
   const { rows } = await tx.query<{ seq: number }>(
     `select coalesce(max(seq), 0) + 1 as seq from department_messages where cycle_id = $1 and department_code = $2`,
     [cycleId, departmentCode],
@@ -55,6 +56,10 @@ export async function queueDepartmentMessage(
  * between attempts) for up to 48 hours; after that the message is marked expired and someone is told. The feed
  * always has every message, whatever happened to the webhook.
  */
+/** "Now" on the clock of the exam a department message belongs to (rows aliased m, or the updated row itself). */
+const NOW = cycleNowSql("department_messages.cycle_id");
+const NOW_M = cycleNowSql("m.cycle_id");
+
 export async function dispatchOnce(pool: Pool) {
   const { rows } = await pool.query<{
     cycle_id: string;
@@ -63,11 +68,12 @@ export async function dispatchOnce(pool: Pool) {
     payload: object;
     webhook_url: string | null;
     attempts: number;
-    created_at: Date;
+    age_ms: number;
   }>(
-    `select m.cycle_id, m.department_code, m.seq, m.payload, m.webhook_url, m.attempts, m.created_at
+    `select m.cycle_id, m.department_code, m.seq, m.payload, m.webhook_url, m.attempts,
+            (extract(epoch from (${NOW_M} - m.created_at)) * 1000)::float8 as age_ms
        from department_messages m
-      where m.status = 'pending' and m.next_attempt_at <= now()
+      where m.status = 'pending' and m.next_attempt_at <= ${NOW_M}
         and not exists (select 1 from department_messages e where e.cycle_id = m.cycle_id and e.department_code = m.department_code
                           and e.seq < m.seq and e.status = 'pending')
       order by m.created_at limit 100`,
@@ -75,7 +81,7 @@ export async function dispatchOnce(pool: Pool) {
   let delivered = 0;
   for (const m of rows) {
     if (!m.webhook_url) {
-      await pool.query(`update department_messages set status = 'delivered', delivered_at = now(), last_error = 'no webhook: feed only' where cycle_id = $1 and department_code = $2 and seq = $3`, [m.cycle_id, m.department_code, m.seq]);
+      await pool.query(`update department_messages set status = 'delivered', delivered_at = ${NOW}, last_error = 'no webhook: feed only' where cycle_id = $1 and department_code = $2 and seq = $3`, [m.cycle_id, m.department_code, m.seq]);
       continue;
     }
     const body = JSON.stringify(m.payload);
@@ -99,16 +105,16 @@ export async function dispatchOnce(pool: Pool) {
       error = (err as Error).message;
     }
     if (!error) {
-      await pool.query(`update department_messages set status = 'delivered', delivered_at = now(), attempts = attempts + 1, last_error = null where cycle_id = $1 and department_code = $2 and seq = $3`, [m.cycle_id, m.department_code, m.seq]);
+      await pool.query(`update department_messages set status = 'delivered', delivered_at = ${NOW}, attempts = attempts + 1, last_error = null where cycle_id = $1 and department_code = $2 and seq = $3`, [m.cycle_id, m.department_code, m.seq]);
       delivered++;
       continue;
     }
     const attempts = m.attempts + 1;
-    const giveUp = Date.now() - new Date(m.created_at).getTime() > config.webhookGiveUpMs;
+    const giveUp = m.age_ms > config.webhookGiveUpMs;
     const delay = Math.min(config.webhookFirstRetryMs * 2 ** (attempts - 1), 3_600_000);
     await pool.query(
       `update department_messages set attempts = $4, last_error = $5, status = $6,
-              next_attempt_at = now() + make_interval(secs => $7::double precision / 1000)
+              next_attempt_at = ${NOW} + make_interval(secs => $7::double precision / 1000)
         where cycle_id = $1 and department_code = $2 and seq = $3`,
       [m.cycle_id, m.department_code, m.seq, attempts, error, giveUp ? "expired" : "pending", delay],
     );

@@ -1,5 +1,5 @@
 import { systemClock } from "@ph/clock";
-import { causedBy, createPool, log, runConsumer, type ConsumerOptions } from "@ph/messaging";
+import { causedBy, createPool, cycleClock, log, runConsumer, type ConsumerOptions } from "@ph/messaging";
 import { createStorage, storageFromEnv } from "@ph/storage";
 import { BUCKETS, config, QUEUES } from "./config.js";
 import { coordinateOnce } from "./normalisation.js";
@@ -23,12 +23,12 @@ const workers: Record<string, ConsumerOptions> = {
     prefetch: 10,
     handler: async (message, tx) => {
       const { sheetId } = message.data as { sheetId: string };
-      await ingestSheet(tx, storage, sheetId, causedBy(message), systemClock);
+      await ingestSheet(tx, storage, sheetId, causedBy(message), await cycleClock(tx, message.cycleId));
     },
   },
   events: {
     queue: "evaluation.registration-events",
-    bindings: ["objection.paid"],
+    bindings: ["objection.paid", "cycle.clock_set"],
     prefetch: 20,
     handler: async (message, tx) => handleRegistrationEvent(message, tx, systemClock),
   },
@@ -37,7 +37,7 @@ const workers: Record<string, ConsumerOptions> = {
     prefetch: 2,
     handler: async (message, tx) => {
       const { keyVersion, sheetIds } = message.data as { keyVersion: number; sheetIds: string[] };
-      const result = await scoreSheets(tx, message.cycleId, keyVersion, sheetIds, systemClock);
+      const result = await scoreSheets(tx, message.cycleId, keyVersion, sheetIds, await cycleClock(tx, message.cycleId));
       if (sheetIds.length > 1) log.info({ keyVersion, ...result }, "score batch done");
     },
   },

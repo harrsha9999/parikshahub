@@ -3,7 +3,7 @@ import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import type { PoolClient } from "pg";
 import type { Clock } from "@ph/clock";
-import { newCause, publishEvents, sendJob, type Cause } from "@ph/messaging";
+import { cycleClock, newCause, publishEvents, sendJob, type Cause } from "@ph/messaging";
 import type { Storage } from "@ph/storage";
 import { minutesBefore, type ExamSchedule } from "@ph/contracts";
 import { config, QUEUES } from "./config.js";
@@ -245,6 +245,7 @@ export async function generateCard(
   );
   const card = rows[0];
   if (!card || card.status !== "queued") return "skipped";
+  clock = await cycleClock(tx, card.cycle_id, clock); // times on the card follow the exam's clock
 
   const photo = card.photo_key && card.photo_version > 0 ? await storage.photos.get(card.photo_key).catch(() => null) : null;
   const pdf = await renderCardPdf({
@@ -285,6 +286,7 @@ const objectKeyFor = (cycleId: string, candidateId: string, version: number) =>
  * and queue them in bulk batches. Safe to call twice: already-issued candidates are skipped.
  */
 export async function releaseCards(tx: PoolClient, cycleId: string, cause: Cause, clock: Clock) {
+  clock = await cycleClock(tx, cycleId, clock);
   const now = clock.now();
   const inserted = await tx.query<{ id: string; seq: number }>(
     `insert into admit_cards (id, cycle_id, candidate_id, version, run_id, centre_id, shift, seat_no, photo_version,
@@ -328,6 +330,8 @@ export async function reissueCard(
   cause: Cause,
   clock: Clock,
 ): Promise<{ cardId: string; version: number } | null> {
+  const owner = await tx.query<{ cycle_id: string }>(`select cycle_id from candidates where id = $1`, [candidateId]);
+  if (owner.rows[0]) clock = await cycleClock(tx, owner.rows[0].cycle_id, clock);
   const { rows } = await tx.query<{
     id: string;
     cycle_id: string;
@@ -373,6 +377,7 @@ export async function reissueCard(
  * each call simply makes the next version.
  */
 export async function reissueAllCards(tx: PoolClient, cycleId: string, reason: string, cause: Cause, clock: Clock) {
+  clock = await cycleClock(tx, cycleId, clock);
   const now = clock.now();
   const old = await tx.query<{ id: string; candidate_id: string }>(
     `update admit_cards set status = 'superseded', superseded_at = $2, superseded_reason = $3

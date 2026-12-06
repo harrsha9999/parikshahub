@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import type { Clock } from "@ph/clock";
-import { inTransaction, log, type Cause } from "@ph/messaging";
+import { cycleClock, inTransaction, log, type Cause } from "@ph/messaging";
 import { config } from "./config.js";
 import { requireRenormalisation } from "./normalisation.js";
 import { queueScoreAll, queueScoring } from "./scoring.js";
@@ -166,12 +166,13 @@ export const reviewSchema = z.object({
 
 export async function submitReview(pool: Pool, sheetId: string, input: z.infer<typeof reviewSchema>, cause: Cause, clock: Clock) {
   return inTransaction(pool, async (tx) => {
-    const task = await tx.query<{ claimed_by: string | null; status: string; claimed_until: Date | null }>(
-      `select claimed_by, status, claimed_until from review_tasks where sheet_id = $1 for update`,
+    const task = await tx.query<{ claimed_by: string | null; status: string; claimed_until: Date | null; cycle_id: string }>(
+      `select claimed_by, status, claimed_until, cycle_id from review_tasks where sheet_id = $1 for update`,
       [sheetId],
     );
     const t = task.rows[0];
     if (!t) throw new HttpError(404, "this sheet is not in the review queue");
+    clock = await cycleClock(tx, t.cycle_id, clock); // the claim expires on the exam's clock
     if (t.status === "done") return { result: "already reviewed" };
     const expired = !t.claimed_until || t.claimed_until.getTime() < clock.now().getTime();
     if (t.claimed_by !== input.reviewer || expired) throw new HttpError(409, "claim this sheet first (or your claim expired)");

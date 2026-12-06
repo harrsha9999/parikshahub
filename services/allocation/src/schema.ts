@@ -231,3 +231,10 @@ export const siteSettings = pgTable("site_settings", {
   platformName: text("platform_name").notNull(),
   changedAt: bigint("changed_at", { mode: "number" }).notNull(),
 });
+
+/** Each exam cycle's clock offset, followed from registration's cycle.clock_set events (newest setting wins). */
+export const cycleClocks = pgTable("cycle_clocks", {
+  cycleId: text("cycle_id").primaryKey(),
+  offsetMs: bigint("offset_ms", { mode: "number" }).notNull(),
+  setAt: bigint("set_at", { mode: "number" }).notNull(),
+});

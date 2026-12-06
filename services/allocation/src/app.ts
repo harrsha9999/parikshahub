@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, sendJob, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
+import { cycleClock, inTransaction, log, newCause, sendJob, withTrace, type Cause, requestError, withStatementTimeout } from "@ph/messaging";
 import { QUEUES } from "./config.js";
 import { generateCandidates, generateCentres } from "./generate.js";
 import { checkInvariants } from "./invariants.js";
@@ -75,14 +75,15 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
   // ---- allocation runs ----
   app.post("/cycles/:cycleId/allocation-runs", async (req, res) => {
     const cycleId = req.params.cycleId as string;
+    const clock = await cycleClock(pool, cycleId);
     const runId = randomUUID();
     await inTransaction(pool, async (tx) => {
       await tx.query(
         `insert into allocation_runs (id, cycle_id, status, requested_at) values ($1, $2, 'queued', $3)`,
-        [runId, cycleId, systemClock.now()],
+        [runId, cycleId, clock.now()],
       );
       // The job and the run row are written together: a run is never queued without a job, or the reverse.
-      await sendJob(tx, QUEUES.runs, { type: "allocation.run_requested", cycleId, aggregateId: runId, data: { runId } }, causeOf(req), systemClock);
+      await sendJob(tx, QUEUES.runs, { type: "allocation.run_requested", cycleId, aggregateId: runId, data: { runId } }, causeOf(req), clock);
     });
     res.status(202).json({ runId, status: "queued" });
   });
@@ -95,6 +96,7 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
   app.post("/cycles/:cycleId/centres/:centreId/cancel", async (req, res) => {
     const { reason } = z.object({ reason: z.string().min(5).max(500) }).parse(req.body);
     const cycleId = req.params.cycleId as string;
+    const clock = await cycleClock(pool, cycleId);
     const centreId = req.params.centreId as string;
     const result = await inTransaction(pool, async (tx) => {
       await tx.query(`select pg_advisory_xact_lock(hashtext('amend:' || $1))`, [cycleId]);
@@ -103,19 +105,19 @@ export function createApp(pool: Pool, cardsStorage: Storage) {
       if (c.rows[0].cancelled_at) return { already: true };
       const active = await tx.query(`select 1 from allocation_runs where cycle_id = $1 and active`, [cycleId]);
       if (!active.rowCount) throw new NotFound("this cycle has no allocation yet; just leave the centre out");
-      await tx.query(`update centres set cancelled_at = $2 where id = $1`, [centreId, systemClock.now()]);
+      await tx.query(`update centres set cancelled_at = $2 where id = $1`, [centreId, clock.now()]);
       const n = await tx.query<{ n: number }>(`select coalesce(max(number), 0) + 1 as n from amendments where cycle_id = $1`, [cycleId]);
       const number = n.rows[0]!.n;
       await tx.query(
         `insert into amendments (cycle_id, number, kind, centre_id, reason, created_at) values ($1, $2, 'centre_cancelled', $3, $4, $5)`,
-        [cycleId, number, centreId, reason, systemClock.now()],
+        [cycleId, number, centreId, reason, clock.now()],
       );
       const runId = randomUUID();
       await tx.query(
         `insert into allocation_runs (id, cycle_id, status, requested_at, activate) values ($1, $2, 'queued', $3, true)`,
-        [runId, cycleId, systemClock.now()],
+        [runId, cycleId, clock.now()],
       );
-      await sendJob(tx, QUEUES.runs, { type: "allocation.run_requested", cycleId, aggregateId: runId, data: { runId } }, causeOf(req), systemClock);
+      await sendJob(tx, QUEUES.runs, { type: "allocation.run_requested", cycleId, aggregateId: runId, data: { runId } }, causeOf(req), clock);
       return { amendment: number, runId };
     });
     res.status(202).json(result);

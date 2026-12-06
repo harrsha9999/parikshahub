@@ -1,4 +1,4 @@
-import { index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /**
  * Notification owns contact details (copied from registration's events), candidate notifications and their
@@ -96,3 +96,10 @@ export const departmentMessages = pgTable(
     index("department_messages_due_idx").on(t.status, t.nextAttemptAt),
   ],
 );
+
+/** Each exam cycle's clock offset, followed from registration's cycle.clock_set events (newest setting wins). */
+export const cycleClocks = pgTable("cycle_clocks", {
+  cycleId: text("cycle_id").primaryKey(),
+  offsetMs: bigint("offset_ms", { mode: "number" }).notNull(),
+  setAt: bigint("set_at", { mode: "number" }).notNull(),
+});

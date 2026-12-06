@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { causedBy, PermanentError, type Envelope } from "@ph/messaging";
+import { causedBy, PermanentError, recordCycleClock, type Envelope } from "@ph/messaging";
 import { readApplicantRegistered, type ApplicantRegistered, examScheduleSchema } from "@ph/contracts";
 import { reissueCard } from "./cards.js";
 
@@ -25,10 +25,13 @@ const photoUpdatedV1 = z.object({
   photoKey: z.string(),
 });
 
-export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated", "cycle.scheduled", "site.settings_changed"] as const;
+export const REGISTRATION_EVENTS = ["applicant.registered", "applicant.fee_settled", "applicant.photo_updated", "cycle.scheduled", "site.settings_changed", "cycle.clock_set"] as const;
 
 export async function handleRegistrationEvent(message: Envelope, tx: PoolClient): Promise<void> {
   switch (message.type) {
+    case "cycle.clock_set":
+      await recordCycleClock(tx, message.data);
+      return;
     case "applicant.registered": {
       let d: ApplicantRegistered;
       try {

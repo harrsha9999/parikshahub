@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import type { Pool } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
-import { inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
+import { cycleNowSql, inTransaction, log, newCause, withTrace, type Cause, requestError } from "@ph/messaging";
 import { queueNews, recordReceipt } from "./candidates.js";
 import { webhookPublicKeyPem } from "./departments.js";
 
@@ -110,7 +110,7 @@ export function createApp(pool: Pool) {
     const waiting = await pool.query<{ n: number }>(`select count(*)::int as n from pending_news n where true ${f}`, params);
     const stuck = await pool.query(
       `select n.candidate_id, n.key from pending_news n join contacts c on c.candidate_id = n.candidate_id
-        where n.created_at < now() - interval '5 minutes' ${f} limit 50`,
+        where n.created_at < ${cycleNowSql("n.cycle_id")} - interval '5 minutes' ${f} limit 50`,
       params,
     );
     const v = [...unreached.rows, ...twice.rows, ...stuck.rows];

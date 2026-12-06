@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { systemClock } from "@ph/clock";
 import { readApplicantRegistered } from "@ph/contracts";
-import { causedBy, PermanentError, type Envelope } from "@ph/messaging";
+import { causedBy, PermanentError, recordCycleClock, type Envelope } from "@ph/messaging";
 import { queueNews } from "./candidates.js";
 import { config } from "./config.js";
 import { queueDepartmentMessage } from "./departments.js";
@@ -14,7 +14,7 @@ import { queueDepartmentMessage } from "./departments.js";
  *                                  and each affected department sent its selections (signed webhook + feed)
  *   allocation.candidates_moved -> candidates whose centre was cancelled told their new seat, once
  */
-export const NOTIFY_EVENTS = ["applicant.registered", "results.revision_published", "allocation.candidates_moved"] as const;
+export const NOTIFY_EVENTS = ["applicant.registered", "results.revision_published", "allocation.candidates_moved", "cycle.clock_set"] as const;
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${config.resultsUrl}${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -25,6 +25,9 @@ async function getJson<T>(path: string): Promise<T> {
 export async function handleEvent(message: Envelope, tx: PoolClient) {
   const cause = causedBy(message);
   switch (message.type) {
+    case "cycle.clock_set":
+      await recordCycleClock(tx, message.data);
+      return;
     case "applicant.registered": {
       const d = readApplicantRegistered(message.version, message.data); // v1 or v2 (scenario 17)
       if (!d.phone) return; // events written before phone was added carry none
